@@ -9,7 +9,7 @@ from time import perf_counter
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from rdflib import Graph, URIRef
-from rdflib.namespace import RDF
+from rdflib.namespace import OWL, RDF
 from rdflib.term import Identifier, Literal
 
 from .consistency_harness import (
@@ -31,6 +31,7 @@ from .consistency_harness import (
 )
 from .ontology_parse import ConflictPolicy, compile_class_to_dag, compile_sufficient_condition_dag
 from .oracle_compare import (
+    AssertionConsistencyCheckResult,
     DEFAULT_OWLAPI_HOME,
     _query_mode_compilation_kwargs,
     _render_term,
@@ -41,6 +42,7 @@ from .oracle_compare import (
     resolve_oracle_query_mode,
     resolve_super_dag_mode,
     run_engine_queries,
+    run_owlapi_reasoner_assertion_consistency_checks,
     run_owlapi_reasoner_queries,
 )
 
@@ -63,6 +65,7 @@ class CoverageExample:
 class CoverageBucketStats:
     engine_pairs: int = 0
     oracle_pairs: int = 0
+    query_true_positives: int = 0
     true_positives: int = 0
     false_positives: int = 0
     false_negatives: int = 0
@@ -85,6 +88,7 @@ class CoverageSummary:
     timeout_seconds: float
     total_engine_pairs: int
     total_oracle_pairs: int
+    total_query_true_positives: int
     total_true_positives: int
     total_false_positives: int
     total_false_negatives: int
@@ -99,11 +103,9 @@ class CoverageSummary:
 
 def _collect_candidate_terms(data_graph: Graph) -> Set[Identifier]:
     candidates: Set[Identifier] = set()
-    for subj, _pred, obj in data_graph:
+    for subj, _pred, obj in data_graph.triples((None, RDF.type, OWL.NamedIndividual)):
         if not isinstance(subj, Literal):
             candidates.add(subj)
-        if not isinstance(obj, Literal):
-            candidates.add(obj)
     return candidates
 
 
@@ -252,6 +254,7 @@ def run_coverage_harness(
     oracle_elapsed_ms = 0.0
     base_consistency_check_elapsed_ms = 0.0
     merged_bucket_stats: Dict[Tuple[str, ...], CoverageBucketStats] = {}
+    total_query_true_positives = 0
 
     run_save_root: Optional[str] = None
     if save_cases:
@@ -391,12 +394,93 @@ def run_coverage_harness(
             asserted_pairs,
             allowed_members=candidate_terms,
         )
-        true_positives = engine_pairs & oracle_pairs
-        false_positives = engine_pairs - oracle_pairs
+        query_true_positives = engine_pairs & oracle_pairs
         false_negatives = oracle_pairs - engine_pairs
+
+        if engine_mode == "stratified":
+            true_positives = query_true_positives
+            false_positives = engine_pairs - oracle_pairs
+        elif engine_mode == "admissibility":
+            consistency_result = run_owlapi_reasoner_assertion_consistency_checks(
+                ontology_graph,
+                sorted(engine_pairs, key=lambda item: (str(item[1]), str(item[0]))),
+                backend_name="openllet",
+                reasoner_name="openllet",
+                owlapi_home=owlapi_home,
+                timeout_seconds=timeout_seconds,
+                batch_mode=False,
+            )
+            oracle_elapsed_ms += consistency_result.elapsed_ms
+            if consistency_result.status != "ok" or consistency_result.per_assertion_consistent is None:
+                if consistency_result.status == "timeout":
+                    oracle_timeout_cases += 1
+                else:
+                    oracle_error_cases += 1
+                if case_dir is not None:
+                    with open(os.path.join(case_dir, "oracle-consistency-error.json"), "w", encoding="utf-8") as handle:
+                        json.dump(
+                            {
+                                "backend": consistency_result.backend,
+                                "status": consistency_result.status,
+                                "error": consistency_result.error,
+                            },
+                            handle,
+                            indent=2,
+                            sort_keys=True,
+                        )
+                continue
+            sorted_engine_pairs = sorted(engine_pairs, key=lambda item: (str(item[1]), str(item[0])))
+            consistent_pairs: Set[tuple[Identifier, URIRef]] = set()
+            inconsistent_pairs: Set[tuple[Identifier, URIRef]] = set()
+            for idx, pair in enumerate(sorted_engine_pairs):
+                if consistency_result.per_assertion_consistent.get(str(idx), False):
+                    consistent_pairs.add(pair)
+                else:
+                    inconsistent_pairs.add(pair)
+            true_positives = consistent_pairs
+            false_positives = inconsistent_pairs
+        elif engine_mode == "filtered_admissibility":
+            consistency_result = run_owlapi_reasoner_assertion_consistency_checks(
+                ontology_graph,
+                sorted(engine_pairs, key=lambda item: (str(item[1]), str(item[0]))),
+                backend_name="openllet",
+                reasoner_name="openllet",
+                owlapi_home=owlapi_home,
+                timeout_seconds=timeout_seconds,
+                batch_mode=True,
+            )
+            oracle_elapsed_ms += consistency_result.elapsed_ms
+            if consistency_result.status != "ok" or consistency_result.batch_consistent is None:
+                if consistency_result.status == "timeout":
+                    oracle_timeout_cases += 1
+                else:
+                    oracle_error_cases += 1
+                if case_dir is not None:
+                    with open(os.path.join(case_dir, "oracle-consistency-error.json"), "w", encoding="utf-8") as handle:
+                        json.dump(
+                            {
+                                "backend": consistency_result.backend,
+                                "status": consistency_result.status,
+                                "error": consistency_result.error,
+                            },
+                            handle,
+                            indent=2,
+                            sort_keys=True,
+                        )
+                continue
+            if consistency_result.batch_consistent:
+                true_positives = set(engine_pairs)
+                false_positives = set()
+            else:
+                true_positives = set()
+                false_positives = set(engine_pairs)
+        else:
+            true_positives = query_true_positives
+            false_positives = engine_pairs - oracle_pairs
 
         total_engine_pairs += len(engine_pairs)
         total_oracle_pairs += len(oracle_pairs)
+        total_query_true_positives += len(query_true_positives)
         total_true_positives += len(true_positives)
         total_false_positives += len(false_positives)
         total_false_negatives += len(false_negatives)
@@ -432,12 +516,27 @@ def run_coverage_harness(
                 pair for pair in oracle_pairs
                 if pair[1] == target_class
             }
-            tp_target_pairs = engine_target_pairs & oracle_target_pairs
-            fp_target_pairs = engine_target_pairs - oracle_target_pairs
+            query_tp_target_pairs = engine_target_pairs & oracle_target_pairs
             fn_target_pairs = oracle_target_pairs - engine_target_pairs
+            if engine_mode == "stratified":
+                tp_target_pairs = query_tp_target_pairs
+                fp_target_pairs = engine_target_pairs - oracle_target_pairs
+            elif engine_mode in {"admissibility", "filtered_admissibility"}:
+                tp_target_pairs = {
+                    pair for pair in true_positives
+                    if pair[1] == target_class
+                }
+                fp_target_pairs = {
+                    pair for pair in false_positives
+                    if pair[1] == target_class
+                }
+            else:
+                tp_target_pairs = query_tp_target_pairs
+                fp_target_pairs = engine_target_pairs - oracle_target_pairs
 
             bucket.engine_pairs += len(engine_target_pairs)
             bucket.oracle_pairs += len(oracle_target_pairs)
+            bucket.query_true_positives += len(query_tp_target_pairs)
             bucket.true_positives += len(tp_target_pairs)
             bucket.false_positives += len(fp_target_pairs)
             bucket.false_negatives += len(fn_target_pairs)
@@ -490,6 +589,7 @@ def run_coverage_harness(
         timeout_seconds=timeout_seconds,
         total_engine_pairs=total_engine_pairs,
         total_oracle_pairs=total_oracle_pairs,
+        total_query_true_positives=total_query_true_positives,
         total_true_positives=total_true_positives,
         total_false_positives=total_false_positives,
         total_false_negatives=total_false_negatives,
@@ -534,18 +634,33 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
     lines.append(f"Oracle errors: {summary.oracle_error_cases}")
     lines.append(f"Engine novel pairs: {summary.total_engine_pairs}")
     lines.append(f"Oracle novel pairs: {summary.total_oracle_pairs}")
-    lines.append(f"True positives: {summary.total_true_positives}")
-    lines.append(f"False positives: {summary.total_false_positives}")
-    lines.append(f"False negatives: {summary.total_false_negatives}")
-    lines.append(
-        f"Precision: {_safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_positives):.4f}"
-    )
-    lines.append(
-        f"Recall: {_safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_negatives):.4f}"
-    )
-    lines.append(
-        f"False-positive rate over engine claims: {_safe_div(summary.total_false_positives, summary.total_engine_pairs):.4f}"
-    )
+    if summary.engine_mode == "stratified":
+        lines.append(f"True positives: {summary.total_true_positives}")
+        lines.append(f"False positives: {summary.total_false_positives}")
+        lines.append(f"False negatives: {summary.total_false_negatives}")
+        lines.append(
+            f"Precision: {_safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_positives):.4f}"
+        )
+        lines.append(
+            f"Recall: {_safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_negatives):.4f}"
+        )
+        lines.append(
+            f"False-positive rate over engine claims: {_safe_div(summary.total_false_positives, summary.total_engine_pairs):.4f}"
+        )
+    else:
+        lines.append(f"Consistency-verified claims: {summary.total_true_positives}")
+        lines.append(f"Inconsistent claims: {summary.total_false_positives}")
+        lines.append(f"Aux query true positives: {summary.total_query_true_positives}")
+        lines.append(f"Aux query false negatives: {summary.total_false_negatives}")
+        lines.append(
+            f"Consistency precision: {_safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_positives):.4f}"
+        )
+        lines.append(
+            f"Aux query recall: {_safe_div(summary.total_query_true_positives, summary.total_query_true_positives + summary.total_false_negatives):.4f}"
+        )
+        lines.append(
+            f"Inconsistent-claim rate over engine claims: {_safe_div(summary.total_false_positives, summary.total_engine_pairs):.4f}"
+        )
     if summary.save_root:
         lines.append(f"Saved cases: {summary.save_root}")
     lines.append("")
@@ -570,14 +685,25 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
         key=lambda item: (-item[1].false_positives, -item[1].false_negatives, -item[1].oracle_pairs, item[0]),
     )
     for bucket_key, bucket in ordered_buckets:
-        precision = _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_positives)
-        recall = _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_negatives)
-        lines.append(
-            f"  - [{_format_bucket_key(bucket_key)}] "
-            f"engine={bucket.engine_pairs}, oracle={bucket.oracle_pairs}, "
-            f"tp={bucket.true_positives}, fp={bucket.false_positives}, fn={bucket.false_negatives}, "
-            f"precision={precision:.3f}, recall={recall:.3f}"
-        )
+        if summary.engine_mode == "stratified":
+            precision = _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_positives)
+            recall = _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_negatives)
+            lines.append(
+                f"  - [{_format_bucket_key(bucket_key)}] "
+                f"engine={bucket.engine_pairs}, oracle={bucket.oracle_pairs}, "
+                f"tp={bucket.true_positives}, fp={bucket.false_positives}, fn={bucket.false_negatives}, "
+                f"precision={precision:.3f}, recall={recall:.3f}"
+            )
+        else:
+            consistency_precision = _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_positives)
+            query_recall = _safe_div(bucket.query_true_positives, bucket.query_true_positives + bucket.false_negatives)
+            lines.append(
+                f"  - [{_format_bucket_key(bucket_key)}] "
+                f"engine={bucket.engine_pairs}, oracle={bucket.oracle_pairs}, "
+                f"verified={bucket.true_positives}, inconsistent={bucket.false_positives}, "
+                f"query_tp={bucket.query_true_positives}, query_fn={bucket.false_negatives}, "
+                f"consistency_precision={consistency_precision:.3f}, aux_query_recall={query_recall:.3f}"
+            )
         for example in bucket.fp_examples:
             lines.append(
                 f"      fp example: seed={example.seed}, node={_render_term(example.node_term)}, "
@@ -609,11 +735,12 @@ def _write_run_summary(summary: CoverageSummary) -> None:
         "totals": {
             "engine_pairs": summary.total_engine_pairs,
             "oracle_pairs": summary.total_oracle_pairs,
+            "query_true_positives": summary.total_query_true_positives,
             "true_positives": summary.total_true_positives,
             "false_positives": summary.total_false_positives,
             "false_negatives": summary.total_false_negatives,
-            "precision": _safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_positives),
-            "recall": _safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_negatives),
+            "consistency_precision": _safe_div(summary.total_true_positives, summary.total_true_positives + summary.total_false_positives),
+            "aux_query_recall": _safe_div(summary.total_query_true_positives, summary.total_query_true_positives + summary.total_false_negatives),
             "false_positive_rate_over_engine_claims": _safe_div(summary.total_false_positives, summary.total_engine_pairs),
         },
         "timings_ms": {
@@ -627,11 +754,12 @@ def _write_run_summary(summary: CoverageSummary) -> None:
             _format_bucket_key(bucket_key): {
                 "engine_pairs": bucket.engine_pairs,
                 "oracle_pairs": bucket.oracle_pairs,
+                "query_true_positives": bucket.query_true_positives,
                 "true_positives": bucket.true_positives,
                 "false_positives": bucket.false_positives,
                 "false_negatives": bucket.false_negatives,
-                "precision": _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_positives),
-                "recall": _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_negatives),
+                "consistency_precision": _safe_div(bucket.true_positives, bucket.true_positives + bucket.false_positives),
+                "aux_query_recall": _safe_div(bucket.query_true_positives, bucket.query_true_positives + bucket.false_negatives),
                 "false_positive_examples": [
                     {
                         "seed": example.seed,
@@ -687,6 +815,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--disjoint-pair-probability", type=float, default=0.10)
     parser.add_argument("--domain-range-axiom-probability", type=float, default=0.35)
     parser.add_argument(
+        "--target-witness-probability",
+        type=float,
+        default=0.35,
+        help=(
+            "Probability of adding a witnessable equivalent-class style target definition "
+            "plus matching data, so coverage runs produce nontrivial positive target memberships."
+        ),
+    )
+    parser.add_argument(
         "--constructs",
         nargs="+",
         choices=[
@@ -706,6 +843,9 @@ def _parse_args() -> argparse.Namespace:
             "negative-object-property",
             "negative-data-property",
             "has-key",
+            "ALC",
+            "ALCN",
+            "all",
             "disjoint",
             "domain",
             "range",
@@ -748,6 +888,7 @@ def main() -> None:
         datatype_edge_probability=args.datatype_edge_probability,
         disjoint_pair_probability=args.disjoint_pair_probability,
         domain_range_axiom_probability=args.domain_range_axiom_probability,
+        target_witness_probability=args.target_witness_probability,
         allowed_constructs=expand_construct_specs(tuple(args.constructs)),
     )
     summary = run_coverage_harness(

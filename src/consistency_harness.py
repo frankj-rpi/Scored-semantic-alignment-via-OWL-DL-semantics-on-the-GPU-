@@ -43,6 +43,44 @@ DEFAULT_CONSTRUCTS: Tuple[str, ...] = (
     "range",
 )
 CONSTRUCT_PROFILES: Dict[str, Tuple[str, ...]] = {
+    "all": (
+        "subclass",
+        "intersection",
+        "union",
+        "exists",
+        "forall",
+        "datatype",
+        "has-value",
+        "data-oneof",
+        "nominal",
+        "has-self",
+        "reflexive",
+        "geq-cardinality",
+        "functional-data-property",
+        "negative-object-property",
+        "negative-data-property",
+        "has-key",
+        "disjoint",
+        "domain",
+        "range",
+    ),
+    "ALC": (
+        "subclass",
+        "intersection",
+        "union",
+        "exists",
+        "forall",
+        "disjoint",
+    ),
+    "ALCN": (
+        "subclass",
+        "intersection",
+        "union",
+        "exists",
+        "forall",
+        "geq-cardinality",
+        "disjoint",
+    ),
     "OWL-EL": (
         "subclass",
         "intersection",
@@ -115,6 +153,7 @@ class FragmentGeneratorConfig:
     datatype_edge_probability: float = 0.35
     disjoint_pair_probability: float = 0.10
     domain_range_axiom_probability: float = 0.35
+    target_witness_probability: float = 0.0
     allowed_constructs: Tuple[str, ...] = DEFAULT_CONSTRUCTS
 
 
@@ -599,6 +638,157 @@ def _case_requires_literals(case: GeneratedFragmentCase) -> bool:
     return any(isinstance(obj, Literal) for _subj, _pred, obj in case.data_graph)
 
 
+def _add_target_witness_definition(
+    *,
+    schema_graph: Graph,
+    data_graph: Graph,
+    rng: random.Random,
+    target_class: URIRef,
+    primitive_classes: Sequence[URIRef],
+    object_properties: Sequence[URIRef],
+    datatype_properties: Sequence[URIRef],
+    individuals: Sequence[URIRef],
+    allowed_constructs: Set[str],
+    random_integer_literal,
+    random_string_literal,
+) -> Set[str]:
+    if not primitive_classes:
+        return set()
+
+    witnessable_choices: List[str] = ["subclass"]
+    if "intersection" in allowed_constructs and len(primitive_classes) >= 2:
+        witnessable_choices.append("intersection")
+    if "union" in allowed_constructs and len(primitive_classes) >= 2:
+        witnessable_choices.append("union")
+    if "exists" in allowed_constructs and object_properties:
+        witnessable_choices.append("exists")
+    if "nominal" in allowed_constructs:
+        witnessable_choices.append("nominal")
+    if "has-self" in allowed_constructs and object_properties:
+        witnessable_choices.append("has-self")
+    if "geq-cardinality" in allowed_constructs and object_properties:
+        witnessable_choices.append("geq-cardinality")
+    if "datatype" in allowed_constructs and datatype_properties:
+        witnessable_choices.append("datatype")
+    if "has-value" in allowed_constructs:
+        witnessable_choices.append("has-value")
+    if "data-oneof" in allowed_constructs and datatype_properties:
+        witnessable_choices.append("data-oneof")
+
+    witness_choice = rng.choice(witnessable_choices)
+    witness_individual = rng.choice(list(individuals))
+
+    if witness_choice == "subclass":
+        anchor = _choose_named_class(rng, primitive_classes)
+        schema_graph.add((target_class, OWL.equivalentClass, anchor))
+        data_graph.add((witness_individual, RDF.type, anchor))
+        return {"atomic", "subclass"}
+
+    if witness_choice == "intersection":
+        members = rng.sample(list(primitive_classes), k=2)
+        expr = _list_expression(schema_graph, OWL.intersectionOf, members)
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        for member in members:
+            data_graph.add((witness_individual, RDF.type, member))
+        return {"atomic", "intersection", "subclass"}
+
+    if witness_choice == "union":
+        members = rng.sample(list(primitive_classes), k=2)
+        expr = _list_expression(schema_graph, OWL.unionOf, members)
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        data_graph.add((witness_individual, RDF.type, members[0]))
+        return {"atomic", "union", "subclass"}
+
+    if witness_choice == "exists":
+        filler = _choose_named_class(rng, primitive_classes)
+        prop_term = rng.choice(list(object_properties))
+        expr = _restriction_expression(schema_graph, prop_term, filler, universal=False)
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        filler_node = rng.choice(list(individuals))
+        data_graph.add((witness_individual, prop_term, filler_node))
+        data_graph.add((filler_node, RDF.type, filler))
+        return {"atomic", "exists", "subclass"}
+
+    if witness_choice == "nominal":
+        expr = _nominal_expression(schema_graph, [witness_individual])
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        return {"nominal", "subclass"}
+
+    if witness_choice == "has-self":
+        prop_term = rng.choice(list(object_properties))
+        expr = _has_self_restriction_expression(schema_graph, prop=prop_term)
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        data_graph.add((witness_individual, prop_term, witness_individual))
+        return {"has-self", "subclass"}
+
+    if witness_choice == "geq-cardinality":
+        prop_term = rng.choice(list(object_properties))
+        filler = _choose_named_class(rng, primitive_classes)
+        target = rng.choice([1, 2, 3])
+        expr = _min_qualified_cardinality_expression(
+            schema_graph,
+            prop=prop_term,
+            filler=filler,
+            target=target,
+        )
+        schema_graph.add((target_class, OWL.equivalentClass, expr))
+        chosen_fillers = rng.sample(list(individuals), k=min(target, len(individuals)))
+        while len(chosen_fillers) < target:
+            chosen_fillers.append(rng.choice(list(individuals)))
+        for filler_node in chosen_fillers:
+            data_graph.add((witness_individual, prop_term, filler_node))
+            data_graph.add((filler_node, RDF.type, filler))
+        return {"atomic", "geq-cardinality", "subclass"}
+
+    if witness_choice == "datatype":
+        prop_term = rng.choice(list(datatype_properties))
+        min_inclusive = rng.choice([5, 10, 18])
+        expr = _datatype_restriction_expression(
+            schema_graph,
+            datatype=XSD.integer,
+            min_inclusive=min_inclusive,
+            max_inclusive=None,
+        )
+        restriction = _restriction_expression(schema_graph, prop_term, expr, universal=False)
+        schema_graph.add((target_class, OWL.equivalentClass, restriction))
+        data_graph.add((witness_individual, prop_term, Literal(max(min_inclusive, 18), datatype=XSD.integer)))
+        return {"datatype", "subclass"}
+
+    if witness_choice == "data-oneof":
+        prop_term = rng.choice(list(datatype_properties))
+        value = random_string_literal()
+        filler = _datatype_oneof_expression(schema_graph, [value])
+        restriction = _restriction_expression(schema_graph, prop_term, filler, universal=False)
+        schema_graph.add((target_class, OWL.equivalentClass, restriction))
+        data_graph.add((witness_individual, prop_term, value))
+        return {"datatype", "data-oneof", "subclass"}
+
+    if witness_choice == "has-value":
+        if datatype_properties and rng.random() < 0.5:
+            prop_term = rng.choice(list(datatype_properties))
+            value = random_string_literal() if rng.random() < 0.5 else random_integer_literal()
+            restriction = _has_value_restriction_expression(
+                schema_graph,
+                prop=prop_term,
+                value=value,
+            )
+            data_graph.add((witness_individual, prop_term, value))
+            schema_graph.add((target_class, OWL.equivalentClass, restriction))
+            return {"has-value", "datatype", "subclass"}
+        prop_term = rng.choice(list(object_properties))
+        value = rng.choice(list(individuals))
+        restriction = _has_value_restriction_expression(
+            schema_graph,
+            prop=prop_term,
+            value=value,
+        )
+        data_graph.add((witness_individual, prop_term, value))
+        schema_graph.add((target_class, OWL.equivalentClass, restriction))
+        return {"has-value", "nominal", "subclass"}
+
+    return set()
+
+
 def generate_random_fragment_case(
     config: FragmentGeneratorConfig,
     *,
@@ -963,6 +1153,28 @@ def generate_random_fragment_case(
             if rng.random() < config.datatype_edge_probability:
                 value = Literal(rng.choice([2, 7, 12, 16, 18, 21, 27]), datatype=XSD.integer)
                 data_graph.add((src, prop_term, value))
+
+    if config.target_witness_probability > 0.0:
+        for target_class in target_classes:
+            if rng.random() >= config.target_witness_probability:
+                continue
+            witness_tags = _add_target_witness_definition(
+                schema_graph=schema_graph,
+                data_graph=data_graph,
+                rng=rng,
+                target_class=target_class,
+                primitive_classes=primitive_classes,
+                object_properties=object_properties,
+                datatype_properties=datatype_properties,
+                individuals=individuals,
+                allowed_constructs=allowed_constructs,
+                random_integer_literal=random_integer_literal,
+                random_string_literal=random_string_literal,
+            )
+            if witness_tags:
+                target_constructs[target_class] = tuple(
+                    sorted(set(target_constructs.get(target_class, ())) | witness_tags)
+                )
 
     return GeneratedFragmentCase(
         seed=seed,
@@ -1744,6 +1956,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--disjoint-pair-probability", type=float, default=0.10)
     parser.add_argument("--domain-range-axiom-probability", type=float, default=0.35)
     parser.add_argument(
+        "--target-witness-probability",
+        type=float,
+        default=0.0,
+        help=(
+            "Probability of adding a witnessable equivalent-class style target definition "
+            "plus matching data, so some target memberships become positively inferable."
+        ),
+    )
+    parser.add_argument(
         "--constructs",
         nargs="+",
         choices=[
@@ -1763,6 +1984,9 @@ def _parse_args() -> argparse.Namespace:
             "negative-object-property",
             "negative-data-property",
             "has-key",
+            "ALC",
+            "ALCN",
+            "all",
             "disjoint",
             "domain",
             "range",
@@ -1847,6 +2071,7 @@ def main() -> None:
         datatype_edge_probability=args.datatype_edge_probability,
         disjoint_pair_probability=args.disjoint_pair_probability,
         domain_range_axiom_probability=args.domain_range_axiom_probability,
+        target_witness_probability=args.target_witness_probability,
         allowed_constructs=expand_construct_specs(tuple(args.constructs)),
     )
     auto_augment_domain_range = ("domain" in args.constructs or "range" in args.constructs)

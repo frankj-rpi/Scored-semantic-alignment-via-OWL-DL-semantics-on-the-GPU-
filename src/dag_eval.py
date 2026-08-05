@@ -63,6 +63,9 @@ def eval_dag_score_matrix(
 
     scores = torch.zeros((num_nodes, num_constraints), device=device)
     segment_layout_cache = graph.segment_layout_cache
+    sameas_canonical_node_idx = graph.sameas_canonical_node_idx
+    different_from_pairs = graph.different_from_pairs or frozenset()
+    assume_unique_names = graph.unique_name_assumption_for_cardinality
 
     def oriented_edges(
         prop_idx: int,
@@ -147,6 +150,58 @@ def eval_dag_score_matrix(
         sorted_scores = edge_scores[perm]
         dense[sorted_reduce, local_pos] = sorted_scores
         return torch.topk(dense, k=k, dim=1).values
+
+    def has_certified_distinct_witnesses(
+        prop_idx: int,
+        direction: TraversalDirection,
+        edge_scores: torch.Tensor,
+        k: int,
+    ) -> torch.Tensor:
+        if k <= 0:
+            return torch.ones((num_nodes,), dtype=torch.float32, device=device)
+        if k == 1:
+            return at_least_score(1)
+        if sameas_canonical_node_idx is None and not assume_unique_names:
+            return torch.zeros((num_nodes,), dtype=torch.float32, device=device)
+
+        reduce_index, next_nodes = oriented_edges(prop_idx, direction)
+        if reduce_index.numel() == 0:
+            return torch.zeros((num_nodes,), dtype=torch.float32, device=device)
+
+        reduce_cpu = reduce_index.detach().cpu().tolist()
+        next_cpu = next_nodes.detach().cpu().tolist()
+        score_cpu = edge_scores.detach().cpu().tolist()
+        canonical_cpu = sameas_canonical_node_idx.detach().cpu().tolist()
+
+        grouped: list[dict[int, float]] = [dict() for _ in range(num_nodes)]
+        for src_idx, dst_idx, raw_score in zip(reduce_cpu, next_cpu, score_cpu):
+            score = float(raw_score)
+            if score <= 0.0:
+                continue
+            canonical_idx = int(canonical_cpu[dst_idx]) if sameas_canonical_node_idx is not None else int(dst_idx)
+            existing = grouped[src_idx].get(canonical_idx)
+            if existing is None or score > existing:
+                grouped[src_idx][canonical_idx] = score
+
+        out = torch.zeros((num_nodes,), dtype=torch.float32, device=device)
+        for src_idx, rep_scores in enumerate(grouped):
+            if len(rep_scores) < k:
+                continue
+            sorted_candidates = sorted(rep_scores.items(), key=lambda item: item[1], reverse=True)
+            selected: list[int] = []
+            selected_score = 1.0
+            for rep_idx, score in sorted_candidates:
+                is_compatible = assume_unique_names or all(
+                    ((rep_idx, other) if rep_idx < other else (other, rep_idx)) in different_from_pairs
+                    for other in selected
+                )
+                if is_compatible:
+                    selected.append(rep_idx)
+                    selected_score = min(selected_score, float(score))
+                    if len(selected) >= k:
+                        out[src_idx] = selected_score
+                        break
+        return out
 
     for layer in dag.layers:
         for node_idx in layer:
@@ -341,7 +396,15 @@ def eval_dag_score_matrix(
                         f"Unsupported cardinality aggregation mode: {cnode.cardinality_agg}."
                     )
 
-                at_least_k = at_least_score(target)
+                if cnode.ctype == ConstraintType.MIN_CARDINALITY_RESTRICTION and target > 1:
+                    at_least_k = has_certified_distinct_witnesses(
+                        prop_idx,
+                        cnode.prop_direction,
+                        edge_scores,
+                        target,
+                    )
+                else:
+                    at_least_k = at_least_score(target)
                 at_most_k = 1.0 - at_least_score(target + 1)
 
                 if cnode.ctype == ConstraintType.MIN_CARDINALITY_RESTRICTION:

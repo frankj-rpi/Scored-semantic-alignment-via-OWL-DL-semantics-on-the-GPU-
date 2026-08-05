@@ -3,16 +3,21 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import org.semanticweb.elk.owlapi.ElkReasonerFactory;
 import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.model.OWLClassAssertionAxiom;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLClass;
+import org.semanticweb.owlapi.model.OWLDataFactory;
 import org.semanticweb.owlapi.model.OWLNamedIndividual;
+import org.semanticweb.owlapi.model.OWLAxiom;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyManager;
 import org.semanticweb.owlapi.reasoner.InferenceType;
@@ -22,6 +27,18 @@ import org.semanticweb.owlapi.reasoner.OWLReasonerFactory;
 import openllet.owlapi.OpenlletReasonerFactory;
 
 public final class OwlapiOracleRunner {
+    private static final class AssertionCheck {
+        final String id;
+        final String individualIri;
+        final String classIri;
+
+        AssertionCheck(String id, String individualIri, String classIri) {
+            this.id = id;
+            this.individualIri = individualIri;
+            this.classIri = classIri;
+        }
+    }
+
     private OwlapiOracleRunner() {
     }
 
@@ -49,9 +66,21 @@ public final class OwlapiOracleRunner {
             return;
         }
 
+        if (args.length == 4 && "--check-assertions".equals(args[0])) {
+            runConsistencyChecks(args[1], Path.of(args[2]), Path.of(args[3]), false);
+            return;
+        }
+
+        if (args.length == 4 && "--check-assertion-batch".equals(args[0])) {
+            runConsistencyChecks(args[1], Path.of(args[2]), Path.of(args[3]), true);
+            return;
+        }
+
         if (args.length != 4) {
             System.err.println(
-                "Usage: OwlapiOracleRunner <reasoner> <ontology.owl> <targets.tsv> <candidates.txt>"
+                "Usage: OwlapiOracleRunner <reasoner> <ontology.owl> <targets.tsv> <candidates.txt>\n"
+                + "   or: OwlapiOracleRunner --check-assertions <reasoner> <ontology.owl> <checks.tsv>\n"
+                + "   or: OwlapiOracleRunner --check-assertion-batch <reasoner> <ontology.owl> <checks.tsv>"
             );
             System.exit(2);
         }
@@ -117,5 +146,92 @@ public final class OwlapiOracleRunner {
         System.out.println("POSTPROCESS_MS\t" + queryElapsedMillis);
 
         reasoner.dispose();
+    }
+
+    private static List<AssertionCheck> loadAssertionChecks(Path checksPath) throws Exception {
+        List<AssertionCheck> checks = new ArrayList<>();
+        try (BufferedReader reader = Files.newBufferedReader(checksPath, StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                String[] parts = line.split("\t", 3);
+                if (parts.length != 3) {
+                    throw new IllegalArgumentException("Invalid assertion check line: " + line);
+                }
+                checks.add(new AssertionCheck(parts[0], parts[1], parts[2]));
+            }
+        }
+        return checks;
+    }
+
+    private static OWLClassAssertionAxiom buildClassAssertion(
+        OWLDataFactory dataFactory,
+        AssertionCheck check
+    ) {
+        OWLNamedIndividual individual = dataFactory.getOWLNamedIndividual(IRI.create(check.individualIri));
+        OWLClass targetClass = dataFactory.getOWLClass(IRI.create(check.classIri));
+        return dataFactory.getOWLClassAssertionAxiom(targetClass, individual);
+    }
+
+    private static boolean isConsistentWithAssertions(
+        String reasonerName,
+        Set<OWLAxiom> baseAxioms,
+        List<OWLClassAssertionAxiom> assertions
+    ) throws Exception {
+        OWLOntologyManager manager = OWLManager.createOWLOntologyManager();
+        OWLOntology ontology = manager.createOntology(baseAxioms);
+        for (OWLClassAssertionAxiom assertion : assertions) {
+            manager.addAxiom(ontology, assertion);
+        }
+        OWLReasonerFactory factory = createFactory(reasonerName);
+        OWLReasoner reasoner = factory.createReasoner(ontology);
+        try {
+            return reasoner.isConsistent();
+        } finally {
+            reasoner.dispose();
+        }
+    }
+
+    private static void runConsistencyChecks(
+        String reasonerName,
+        Path ontologyPath,
+        Path checksPath,
+        boolean batchMode
+    ) throws Exception {
+        long setupStartNanos = System.nanoTime();
+        OWLOntologyManager baseManager = OWLManager.createOWLOntologyManager();
+        OWLOntology baseOntology = baseManager.loadOntologyFromOntologyDocument(new File(ontologyPath.toString()));
+        Set<OWLAxiom> baseAxioms = new LinkedHashSet<>(baseOntology.getAxioms());
+        OWLDataFactory dataFactory = baseManager.getOWLDataFactory();
+        List<AssertionCheck> checks = loadAssertionChecks(checksPath);
+        long setupElapsedMillis = Math.round((System.nanoTime() - setupStartNanos) / 1_000_000.0);
+
+        long checkStartNanos = System.nanoTime();
+        if (batchMode) {
+            List<OWLClassAssertionAxiom> assertions = new ArrayList<>();
+            for (AssertionCheck check : checks) {
+                assertions.add(buildClassAssertion(dataFactory, check));
+            }
+            boolean consistent = isConsistentWithAssertions(reasonerName, baseAxioms, assertions);
+            System.out.println("BATCH_CONSISTENT\t" + (consistent ? "true" : "false"));
+        } else {
+            for (AssertionCheck check : checks) {
+                OWLClassAssertionAxiom assertion = buildClassAssertion(dataFactory, check);
+                boolean consistent = isConsistentWithAssertions(
+                    reasonerName,
+                    baseAxioms,
+                    List.of(assertion)
+                );
+                System.out.println(
+                    "ASSERTION\t" + check.id + "\t" + (consistent ? "CONSISTENT" : "INCONSISTENT")
+                );
+            }
+        }
+        long checkElapsedMillis = Math.round((System.nanoTime() - checkStartNanos) / 1_000_000.0);
+        System.out.println("ELAPSED_MS\t" + (setupElapsedMillis + checkElapsedMillis));
+        System.out.println("SETUP_MS\t" + setupElapsedMillis);
+        System.out.println("POSTPROCESS_MS\t" + checkElapsedMillis);
     }
 }

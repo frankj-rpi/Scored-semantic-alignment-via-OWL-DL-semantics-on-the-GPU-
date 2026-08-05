@@ -92,6 +92,18 @@ class BackendQueryResult:
 
 
 @dataclass
+class AssertionConsistencyCheckResult:
+    backend: str
+    elapsed_ms: float
+    setup_elapsed_ms: float = 0.0
+    postprocess_elapsed_ms: float = 0.0
+    per_assertion_consistent: Optional[Dict[str, bool]] = None
+    batch_consistent: Optional[bool] = None
+    status: str = "ok"
+    error: Optional[str] = None
+
+
+@dataclass
 class EngineQueryResult(BackendQueryResult):
     dataset: Optional[ReasoningDataset] = None
     scores_by_target: Optional[Dict[URIRef, Dict[Identifier, float]]] = None
@@ -224,6 +236,7 @@ class EngineProfileOptions:
     enable_negative_verification: Optional[bool]
     enable_negative_materialization: bool
     native_sameas_canonicalization: bool
+    unique_name_assumption_for_cardinality: bool
 
 
 @dataclass
@@ -492,6 +505,7 @@ def apply_engine_profile(
     materialize_target_roles: Optional[bool],
     augment_property_domain_range: Optional[bool],
     enable_negative_verification: Optional[bool],
+    unique_name_assumption_for_cardinality: Optional[bool] = None,
 ) -> EngineProfileOptions:
     resolved_profile = normalize_engine_profile_name(profile)
     if resolved_profile == "default":
@@ -506,6 +520,7 @@ def apply_engine_profile(
             enable_negative_verification=enable_negative_verification,
             enable_negative_materialization=False,
             native_sameas_canonicalization=False,
+            unique_name_assumption_for_cardinality=bool(unique_name_assumption_for_cardinality),
         )
 
     def choose(explicit: Optional[bool], profile_default: bool) -> bool:
@@ -523,6 +538,7 @@ def apply_engine_profile(
             enable_negative_verification=choose(enable_negative_verification, True),
             enable_negative_materialization=True,
             native_sameas_canonicalization=True,
+            unique_name_assumption_for_cardinality=choose(unique_name_assumption_for_cardinality, False),
         )
 
     verification_default = resolved_profile == "gpu-el-verify"
@@ -539,6 +555,7 @@ def apply_engine_profile(
         enable_negative_verification=choose(enable_negative_verification, verification_default),
         enable_negative_materialization=False,
         native_sameas_canonicalization=sameas_default,
+        unique_name_assumption_for_cardinality=choose(unique_name_assumption_for_cardinality, False),
     )
 
 
@@ -2525,6 +2542,7 @@ def run_engine_queries(
     enable_negative_verification: Optional[bool] = None,
     enable_negative_materialization: bool = False,
     enable_super_dag: bool = False,
+    unique_name_assumption_for_cardinality: bool = False,
 ) -> EngineQueryResult:
     engine_mode = normalize_engine_mode_name(engine_mode)
     dag_requested_device = device
@@ -2632,6 +2650,7 @@ def run_engine_queries(
                     threshold=threshold,
                     device=device_to_use,
                     enable_super_dag=enable_super_dag,
+                    unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                 )
                 if positive_result.profile_tree is not None:
                     positive_node.children = [
@@ -2655,6 +2674,7 @@ def run_engine_queries(
                 threshold=threshold,
                 device=device_to_use,
                 enable_super_dag=enable_super_dag,
+                unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
             )
         iterations = positive_result.iterations
         positive_timings = positive_result.timings
@@ -4214,6 +4234,137 @@ def run_owlapi_reasoner_queries(
         shutil.rmtree(temp_root, ignore_errors=True)
 
 
+def run_owlapi_reasoner_assertion_consistency_checks(
+    ontology_graph: Graph,
+    assertion_pairs: Sequence[Tuple[Identifier, URIRef]],
+    *,
+    backend_name: str,
+    reasoner_name: str,
+    owlapi_home: Optional[str] = None,
+    java_command: str = "java",
+    javac_command: str = "javac",
+    java_options: Optional[Sequence[str]] = None,
+    timeout_seconds: Optional[float] = None,
+    batch_mode: bool = False,
+) -> AssertionConsistencyCheckResult:
+    classpath = _resolve_elk_classpath(
+        elk_classpath=None,
+        elk_jar=None,
+        owlapi_home=owlapi_home,
+    )
+    if not classpath:
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error="No OWLAPI classpath could be resolved.",
+        )
+
+    workspace_temp_root = Path.cwd() / ".tmp" / "owlapi-oracle"
+    workspace_temp_root.mkdir(parents=True, exist_ok=True)
+    temp_root = workspace_temp_root / f"dag-owlapi-consistency-{uuid.uuid4().hex}"
+    temp_root.mkdir(parents=True, exist_ok=False)
+    try:
+        helper_dir = _compile_owlapi_helper(classpath=classpath, javac_command=javac_command)
+        ontology_path = temp_root / "ontology.owl"
+        checks_path = temp_root / "checks.tsv"
+
+        ontology_xml = ontology_graph.serialize(format="xml")
+        if isinstance(ontology_xml, bytes):
+            ontology_path.write_bytes(ontology_xml)
+        else:
+            ontology_path.write_text(ontology_xml, encoding="utf-8")
+
+        checks_path.write_text(
+            "".join(
+                f"{idx}\t{str(node_term)}\t{str(target_term)}\n"
+                for idx, (node_term, target_term) in enumerate(assertion_pairs)
+                if isinstance(node_term, URIRef)
+            ),
+            encoding="utf-8",
+        )
+
+        run_classpath = os.pathsep.join([str(helper_dir), classpath])
+        cmd = [java_command]
+        if java_options:
+            cmd.extend(java_options)
+        cmd.extend(
+            [
+                "-cp",
+                run_classpath,
+                "OwlapiOracleRunner",
+                "--check-assertion-batch" if batch_mode else "--check-assertions",
+                reasoner_name,
+                str(ontology_path),
+                str(checks_path),
+            ]
+        )
+        completed = subprocess.run(
+            cmd,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+
+        elapsed_ms = 0.0
+        setup_elapsed_ms = 0.0
+        postprocess_elapsed_ms = 0.0
+        per_assertion_consistent: Dict[str, bool] = {}
+        batch_consistent: Optional[bool] = None
+        for raw_line in completed.stdout.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            parts = line.split("\t")
+            if parts[0] == "ELAPSED_MS" and len(parts) == 2:
+                elapsed_ms = float(parts[1])
+            elif parts[0] == "SETUP_MS" and len(parts) == 2:
+                setup_elapsed_ms = float(parts[1])
+            elif parts[0] == "POSTPROCESS_MS" and len(parts) == 2:
+                postprocess_elapsed_ms = float(parts[1])
+            elif parts[0] == "ASSERTION" and len(parts) == 3:
+                per_assertion_consistent[parts[1]] = parts[2] == "CONSISTENT"
+            elif parts[0] == "BATCH_CONSISTENT" and len(parts) == 2:
+                batch_consistent = parts[1].strip().lower() == "true"
+        if setup_elapsed_ms or postprocess_elapsed_ms:
+            elapsed_ms = max(elapsed_ms, setup_elapsed_ms + postprocess_elapsed_ms)
+
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=elapsed_ms,
+            setup_elapsed_ms=setup_elapsed_ms,
+            postprocess_elapsed_ms=postprocess_elapsed_ms,
+            per_assertion_consistent=(None if batch_mode else per_assertion_consistent),
+            batch_consistent=batch_consistent,
+            status="ok",
+        )
+    except subprocess.CalledProcessError as exc:
+        error_text = exc.stderr.strip() or exc.stdout.strip() or str(exc)
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=error_text,
+        )
+    except subprocess.TimeoutExpired:
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="timeout",
+            error=f"Timed out after {timeout_seconds} seconds.",
+        )
+    except Exception as exc:
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(temp_root, ignore_errors=True)
+
+
 def _format_member_rows(
     terms: Iterable[Identifier],
     *,
@@ -4329,6 +4480,7 @@ def run_oracle_comparison(
     engine_mode: str = "query",
     conflict_policy: str = ConflictPolicy.SUPPRESS_DERIVED_KEEP_ASSERTED.value,
     enable_negative_verification: Optional[bool] = None,
+    unique_name_assumption_for_cardinality: Optional[bool] = None,
     query_mode: Optional[str] = "auto",
     bridge_supported_definitions: bool = False,
     oracle_backends: Sequence[str] = (),
@@ -4367,6 +4519,7 @@ def run_oracle_comparison(
         materialize_target_roles=materialize_target_roles,
         augment_property_domain_range=augment_property_domain_range,
         enable_negative_verification=enable_negative_verification,
+        unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
     )
     effective_include_literals = include_literals or resolved_profile == "gpu-dl"
     elk_preflight_elapsed_ms = 0.0
@@ -4483,6 +4636,7 @@ def run_oracle_comparison(
         enable_negative_verification=profile_options.enable_negative_verification,
         enable_negative_materialization=profile_options.enable_negative_materialization,
         enable_super_dag=(super_dag == "on"),
+        unique_name_assumption_for_cardinality=profile_options.unique_name_assumption_for_cardinality,
     )
     _progress("Finished engine run.")
     if engine_result.profile_tree is None or engine_result.profile_summary is None:
@@ -4763,6 +4917,20 @@ def main() -> None:
         help="Force the negative/blocker verification pass off in stratified-style flows.",
     )
     parser.set_defaults(enable_negative_verification=None)
+    una_group = parser.add_mutually_exclusive_group()
+    una_group.add_argument(
+        "--unique-name-assumption-for-cardinality",
+        dest="unique_name_assumption_for_cardinality",
+        action="store_true",
+        help="Use unique-name counting for min-cardinality k>1 instead of requiring certified pairwise distinctness.",
+    )
+    una_group.add_argument(
+        "--no-unique-name-assumption-for-cardinality",
+        dest="unique_name_assumption_for_cardinality",
+        action="store_false",
+        help="Require certified pairwise distinctness for min-cardinality k>1. Default for all profiles.",
+    )
+    parser.set_defaults(unique_name_assumption_for_cardinality=None)
     parser.add_argument(
         "--engine-materialize-supported-types",
         action="store_true",
@@ -4891,6 +5059,7 @@ def main() -> None:
         engine_mode=args.engine_mode,
         conflict_policy=args.conflict_policy,
         enable_negative_verification=args.enable_negative_verification,
+        unique_name_assumption_for_cardinality=args.unique_name_assumption_for_cardinality,
         query_mode=args.query_mode,
         bridge_supported_definitions=(
             args.oracle_bridge_supported_definitions or args.engine_materialize_supported_types

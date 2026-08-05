@@ -824,6 +824,9 @@ def _try_reuse_kgraph_with_updated_types(
         literal_numeric_value=previous_kg.literal_numeric_value,
         reflexive_prop_mask=previous_kg.reflexive_prop_mask,
         transitive_prop_families=previous_kg.transitive_prop_families,
+        sameas_canonical_node_idx=previous_kg.sameas_canonical_node_idx,
+        different_from_pairs=previous_kg.different_from_pairs,
+        unique_name_assumption_for_cardinality=previous_kg.unique_name_assumption_for_cardinality,
     )
 
 
@@ -905,6 +908,9 @@ def _dataset_with_updated_native_types(
         literal_numeric_value=dataset.kg.literal_numeric_value,
         reflexive_prop_mask=dataset.kg.reflexive_prop_mask,
         transitive_prop_families=dataset.kg.transitive_prop_families,
+        sameas_canonical_node_idx=dataset.kg.sameas_canonical_node_idx,
+        different_from_pairs=dataset.kg.different_from_pairs,
+        unique_name_assumption_for_cardinality=dataset.kg.unique_name_assumption_for_cardinality,
     )
     return ReasoningDataset(
         schema_graph=dataset.schema_graph,
@@ -944,6 +950,9 @@ def _dataset_with_updated_native_type_indices(
         literal_numeric_value=dataset.kg.literal_numeric_value,
         reflexive_prop_mask=dataset.kg.reflexive_prop_mask,
         transitive_prop_families=dataset.kg.transitive_prop_families,
+        sameas_canonical_node_idx=dataset.kg.sameas_canonical_node_idx,
+        different_from_pairs=dataset.kg.different_from_pairs,
+        unique_name_assumption_for_cardinality=dataset.kg.unique_name_assumption_for_cardinality,
     )
     return ReasoningDataset(
         schema_graph=dataset.schema_graph,
@@ -1047,6 +1056,9 @@ def _try_reuse_kgraph_with_existing_mapping(
         literal_numeric_value=previous_kg.literal_numeric_value,
         reflexive_prop_mask=previous_kg.reflexive_prop_mask,
         transitive_prop_families=previous_kg.transitive_prop_families,
+        sameas_canonical_node_idx=previous_kg.sameas_canonical_node_idx,
+        different_from_pairs=previous_kg.different_from_pairs,
+        unique_name_assumption_for_cardinality=previous_kg.unique_name_assumption_for_cardinality,
     )
 
 
@@ -1065,6 +1077,7 @@ def _build_reasoning_dataset_from_preprocessed_graph(
     sameas_trigger_classes: Optional[Sequence[URIRef]] = None,
     build_ontology_graph: bool = True,
     sameas_state: Optional[SameAsIncrementalState] = None,
+    unique_name_assumption_for_cardinality: bool = False,
 ) -> ReasoningDataset:
     preprocessing_timings = PreprocessingTimings()
     effective_new_type_assertions: Optional[List[Tuple[Identifier, URIRef]]] = (
@@ -1235,6 +1248,13 @@ def _build_reasoning_dataset_from_preprocessed_graph(
             native_abox,
             reflexive_props=build_cache.reflexive_props,
             transitive_prop_families=build_cache.transitive_prop_families,
+            sameas_canonical_map=(
+                previous_dataset.sameas_canonical_map
+                if previous_dataset is not None
+                else None
+            ),
+            different_from_pairs=build_cache.all_different_pairs,
+            unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
             preprocessing_timings=preprocessing_timings,
         )
         mapping = native_abox.mapping
@@ -5203,6 +5223,8 @@ def rdflib_graph_to_kgraph(
             _compute_transitive_super_map(vocab_source, RDFS.subPropertyOf),
             _collect_transitive_properties(vocab_source),
         ),
+        different_from_pairs=_collect_all_different_pairs(vocab_source),
+        unique_name_assumption_for_cardinality=False,
         preprocessing_timings=preprocessing_timings,
     )
     return (kg, native_abox.mapping)
@@ -5340,6 +5362,9 @@ def native_abox_to_kgraph(
     *,
     reflexive_props: Optional[Sequence[URIRef]] = None,
     transitive_prop_families: Optional[Dict[URIRef, Tuple[URIRef, ...]]] = None,
+    sameas_canonical_map: Optional[Dict[Identifier, Identifier]] = None,
+    different_from_pairs: Optional[Sequence[Tuple[Identifier, Identifier]]] = None,
+    unique_name_assumption_for_cardinality: bool = False,
     preprocessing_timings: Optional[PreprocessingTimings] = None,
 ) -> KGraph:
     mapping = native_abox.mapping
@@ -5417,6 +5442,24 @@ def native_abox_to_kgraph(
             family_indices = [mapping.prop_to_idx[prop_term]]
         transitive_family_tensors.append(torch.tensor(family_indices, dtype=torch.long))
 
+    sameas_canonical_node_idx = torch.arange(num_nodes, dtype=torch.long)
+    if sameas_canonical_map:
+        for node_idx, term in enumerate(mapping.node_terms):
+            canonical_term = sameas_canonical_map.get(term, term)
+            canonical_idx = mapping.node_to_idx.get(canonical_term)
+            if canonical_idx is not None:
+                sameas_canonical_node_idx[node_idx] = canonical_idx
+
+    different_from_pair_set: set[tuple[int, int]] = set()
+    if different_from_pairs:
+        for left, right in different_from_pairs:
+            left_idx = mapping.node_to_idx.get(left)
+            right_idx = mapping.node_to_idx.get(right)
+            if left_idx is None or right_idx is None or left_idx == right_idx:
+                continue
+            ordered = (left_idx, right_idx) if left_idx < right_idx else (right_idx, left_idx)
+            different_from_pair_set.add(ordered)
+
     kg = KGraph(
             num_nodes=num_nodes,
             offsets_p=offsets_p,
@@ -5426,6 +5469,9 @@ def native_abox_to_kgraph(
             literal_numeric_value=native_abox.literal_numeric_value,
             reflexive_prop_mask=reflexive_prop_mask,
             transitive_prop_families=transitive_family_tensors,
+            sameas_canonical_node_idx=sameas_canonical_node_idx,
+            different_from_pairs=frozenset(different_from_pair_set),
+            unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
     )
     return kg
 
@@ -5683,6 +5729,7 @@ def load_reasoning_dataset(
         native_sameas_canonicalization=native_sameas_canonicalization,
         target_classes=target_classes,
         dependency_closure=dependency_closure,
+        unique_name_assumption_for_cardinality=False,
     )
 
 
@@ -5711,6 +5758,7 @@ def build_reasoning_dataset_from_graphs(
     target_classes: Optional[Sequence[str | URIRef]] = None,
     dependency_closure: Optional[TargetDependencyClosure] = None,
     build_cache: Optional[ReasoningBuildCache] = None,
+    unique_name_assumption_for_cardinality: bool = False,
 ) -> ReasoningDataset:
     preprocessing_timings = PreprocessingTimings()
     if build_cache is None:
@@ -6053,6 +6101,16 @@ def build_reasoning_dataset_from_graphs(
         native_abox,
         reflexive_props=reflexive_props,
         transitive_prop_families=cache.transitive_prop_families,
+        sameas_canonical_map=sameas_canonical_map,
+        different_from_pairs=(
+            list(cache.all_different_pairs)
+            + [
+                (left, right)
+                for left, _pred, right in ontology_graph.triples((None, OWL.differentFrom, None))
+                if not isinstance(left, Literal) and not isinstance(right, Literal)
+            ]
+        ),
+        unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
         preprocessing_timings=preprocessing_timings,
     )
     mapping = native_abox.mapping
@@ -9414,6 +9472,7 @@ def materialize_positive_sufficient_class_inferences(
     max_iterations: int = 10,
     device: str = "cpu",
     enable_super_dag: bool = False,
+    unique_name_assumption_for_cardinality: bool = False,
 ) -> ClassMaterializationResult:
     """
     Materialize positive OWA-style class assertions from normalized sufficient
@@ -9802,6 +9861,7 @@ def materialize_positive_sufficient_class_inferences(
                         new_type_assertions=pending_type_assertions,
                         build_ontology_graph=False,
                         sameas_state=sameas_state,
+                        unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                     )
                     if dataset.preprocessing_timings is not None:
                         _accumulate_preprocessing_timings(
@@ -9830,6 +9890,7 @@ def materialize_positive_sufficient_class_inferences(
                         target_classes=target_terms,
                         dependency_closure=closure,
                         build_cache=build_cache,
+                        unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                     )
                     if (
                         sameas_state is None
@@ -10174,6 +10235,7 @@ def materialize_positive_sufficient_class_inferences(
                         new_type_assertions=additions_this_round,
                         sameas_trigger_classes=triggering_sameas_classes,
                         sameas_state=sameas_state,
+                        unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                     )
                     if dataset.preprocessing_timings is not None:
                         _accumulate_preprocessing_timings(
@@ -10213,6 +10275,7 @@ def materialize_positive_sufficient_class_inferences(
             new_type_assertions=pending_type_assertions,
             build_ontology_graph=True,
             sameas_state=sameas_state,
+            unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
         )
     else:
         dataset = build_reasoning_dataset_from_graphs(
@@ -10232,6 +10295,7 @@ def materialize_positive_sufficient_class_inferences(
             target_classes=target_terms,
             dependency_closure=closure,
             build_cache=build_cache,
+            unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
         )
     if dataset.preprocessing_timings is not None:
         _accumulate_preprocessing_timings(timings, dataset.preprocessing_timings)
