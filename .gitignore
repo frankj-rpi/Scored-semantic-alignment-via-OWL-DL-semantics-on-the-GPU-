@@ -211,3 +211,6 @@ __marimo__/
 comparison/owlapi-5.5.1/maven-repo/*
 comparison/owlapi-5.5.1/classpath.txt
 data/owl2bench/*
+.local/
+specs/
+brainstorm/
