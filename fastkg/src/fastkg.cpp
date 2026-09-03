@@ -9,6 +9,8 @@
 
 namespace py = pybind11;
 
+py::dict parsed_kg_to_python(ParsedKG kg);
+
 template <typename T>
 py::array_t<T> move_vector_to_numpy(std::vector<T>&& vec) {
     auto storage = std::make_shared<std::vector<T>>(std::move(vec));
@@ -25,6 +27,24 @@ py::array_t<T> move_vector_to_numpy(std::vector<T>&& vec) {
 
 py::dict load_rdfxml_py(const std::string& path) {
     ParsedKG kg = load_rdfxml_file(path);
+    return parsed_kg_to_python(std::move(kg));
+}
+
+py::dict load_file_py(const std::string& path, const std::string& syntax) {
+    ParsedKG kg = load_file(path, syntax);
+    return parsed_kg_to_python(std::move(kg));
+}
+
+py::dict load_files_py(const std::vector<std::string>& paths, const std::vector<std::string>& syntaxes) {
+    if (!syntaxes.empty() && syntaxes.size() != paths.size()) {
+        throw std::invalid_argument("syntaxes must be empty or match paths");
+    }
+    std::vector<std::string> resolved = syntaxes;
+    if (resolved.empty()) resolved.assign(paths.size(), "guess");
+    return parsed_kg_to_python(load_files(paths, resolved));
+}
+
+py::dict parsed_kg_to_python(ParsedKG kg) {
 
     py::list offsets_p;
     py::list neighbors_p;
@@ -45,10 +65,17 @@ py::dict load_rdfxml_py(const std::string& path) {
     d["offsets_p"] = offsets_p;
     d["neighbors_p"] = neighbors_p;
 
+    d["edge_src"] = move_vector_to_numpy<int32_t>(std::move(kg.edge_src));
+    d["edge_prop"] = move_vector_to_numpy<int32_t>(std::move(kg.edge_prop));
+    d["edge_dst"] = move_vector_to_numpy<int32_t>(std::move(kg.edge_dst));
+    d["edge_file_ids"] = move_vector_to_numpy<int32_t>(std::move(kg.edge_file_ids));
+
     d["type_node_ids"] =
         move_vector_to_numpy<int32_t>(std::move(kg.type_node_ids));
     d["type_class_ids"] =
         move_vector_to_numpy<int32_t>(std::move(kg.type_class_ids));
+    d["type_file_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.type_file_ids));
 
     d["literal_datatype_idx"] =
         move_vector_to_numpy<int32_t>(std::move(kg.literal_datatype_idx));
@@ -64,7 +91,8 @@ py::dict load_rdfxml_py(const std::string& path) {
 }
 
 PYBIND11_MODULE(_fastkg, m) {
-    m.doc() = "Fast RDF/XML parser to CSR arrays using Raptor2";
+    m.doc() = "Fast RDF parser to CSR arrays using Raptor2";
     m.def("load_rdfxml", &load_rdfxml_py, py::arg("path"));
-    //m.def("load_file", &load_file_py, py::arg("path"), py::arg("syntax") = "rdfxml");
+    m.def("load_file", &load_file_py, py::arg("path"), py::arg("syntax") = "guess");
+    m.def("load_files", &load_files_py, py::arg("paths"), py::arg("syntaxes") = std::vector<std::string>{});
 }
