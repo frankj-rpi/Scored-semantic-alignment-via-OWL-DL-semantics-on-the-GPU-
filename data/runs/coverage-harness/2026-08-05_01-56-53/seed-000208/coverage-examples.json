@@ -1,0 +1,21 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-value",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:208#node1>",
+      "profile": "gpu-dl",
+      "seed": 208,
+      "target_class": "urn:dag-consistency:208#TargetClass2"
+    }
+  ],
+  "false_positives": []
+}

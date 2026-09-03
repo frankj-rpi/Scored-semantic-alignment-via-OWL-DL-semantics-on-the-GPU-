@@ -1,0 +1,12 @@
+@prefix ex: <http://example.org/cardinality-sameas#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:alice ex:hasPet ex:pet1, ex:pet2 .
+ex:pet1 a ex:Pet .
+ex:pet2 a ex:Pet ;
+    owl:sameAs ex:pet1 .
+
+ex:bob ex:hasPet ex:pet3, ex:pet4 .
+ex:pet3 a ex:Pet ;
+    owl:differentFrom ex:pet4 .
+ex:pet4 a ex:Pet .

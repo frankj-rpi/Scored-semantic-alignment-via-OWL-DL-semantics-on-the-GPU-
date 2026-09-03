@@ -1,0 +1,22 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "domain",
+        "exists",
+        "geq-cardinality",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:378#node4>",
+      "profile": "gpu-dl",
+      "seed": 378,
+      "target_class": "urn:dag-consistency:378#TargetClass1"
+    }
+  ],
+  "false_positives": []
+}

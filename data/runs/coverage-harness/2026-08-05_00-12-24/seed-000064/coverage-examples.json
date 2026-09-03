@@ -1,0 +1,223 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "domain",
+        "exists",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node7>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "exists",
+        "has-value",
+        "intersection",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node1>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "exists",
+        "has-value",
+        "intersection",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node2>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "exists",
+        "has-value",
+        "intersection",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node6>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "exists",
+        "has-value",
+        "intersection",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node7>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "intersection",
+        "nominal",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node7>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass2"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node0>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node1>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node2>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node3>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node5>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node6>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    },
+    {
+      "constructs": [
+        "data-oneof",
+        "datatype",
+        "exists",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:64#node7>",
+      "profile": "gpu-dl",
+      "seed": 64,
+      "target_class": "urn:dag-consistency:64#TargetClass3"
+    }
+  ],
+  "false_positives": []
+}

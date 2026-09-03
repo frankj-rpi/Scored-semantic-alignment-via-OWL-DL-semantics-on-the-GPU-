@@ -1,0 +1,72 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "forall",
+        "has-key",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:207#node1>",
+      "profile": "gpu-dl",
+      "seed": 207,
+      "target_class": "urn:dag-consistency:207#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "has-self",
+        "has-value",
+        "intersection",
+        "negative-object-property",
+        "nominal",
+        "reflexive",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:207#node1>",
+      "profile": "gpu-dl",
+      "seed": 207,
+      "target_class": "urn:dag-consistency:207#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "has-self",
+        "has-value",
+        "intersection",
+        "negative-object-property",
+        "nominal",
+        "reflexive",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:207#node5>",
+      "profile": "gpu-dl",
+      "seed": 207,
+      "target_class": "urn:dag-consistency:207#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:207#node5>",
+      "profile": "gpu-dl",
+      "seed": 207,
+      "target_class": "urn:dag-consistency:207#TargetClass2"
+    }
+  ],
+  "false_positives": []
+}

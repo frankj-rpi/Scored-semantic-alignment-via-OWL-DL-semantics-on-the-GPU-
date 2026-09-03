@@ -1,0 +1,16 @@
+@prefix ex: <http://example.org/negcontra-disjoint#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:A a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:NotA ] .
+
+ex:NotA a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:A ] ;
+    rdfs:subClassOf ex:X .
+
+ex:X a owl:Class .
+
+ex:NotX a owl:Class ;
+    owl:disjointWith ex:X .

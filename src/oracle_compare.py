@@ -104,6 +104,17 @@ class AssertionConsistencyCheckResult:
 
 
 @dataclass
+class AssertionEntailmentCheckResult:
+    backend: str
+    elapsed_ms: float
+    setup_elapsed_ms: float = 0.0
+    postprocess_elapsed_ms: float = 0.0
+    per_assertion_entailed: Optional[Dict[str, bool]] = None
+    status: str = "ok"
+    error: Optional[str] = None
+
+
+@dataclass
 class EngineQueryResult(BackendQueryResult):
     dataset: Optional[ReasoningDataset] = None
     scores_by_target: Optional[Dict[URIRef, Dict[Identifier, float]]] = None
@@ -236,6 +247,7 @@ class EngineProfileOptions:
     enable_negative_verification: Optional[bool]
     enable_negative_materialization: bool
     native_sameas_canonicalization: bool
+    allow_extended_cardinality: bool
     unique_name_assumption_for_cardinality: bool
 
 
@@ -520,6 +532,7 @@ def apply_engine_profile(
             enable_negative_verification=enable_negative_verification,
             enable_negative_materialization=False,
             native_sameas_canonicalization=False,
+            allow_extended_cardinality=True,
             unique_name_assumption_for_cardinality=bool(unique_name_assumption_for_cardinality),
         )
 
@@ -538,6 +551,7 @@ def apply_engine_profile(
             enable_negative_verification=choose(enable_negative_verification, True),
             enable_negative_materialization=True,
             native_sameas_canonicalization=True,
+            allow_extended_cardinality=True,
             unique_name_assumption_for_cardinality=choose(unique_name_assumption_for_cardinality, False),
         )
 
@@ -555,6 +569,7 @@ def apply_engine_profile(
         enable_negative_verification=choose(enable_negative_verification, verification_default),
         enable_negative_materialization=False,
         native_sameas_canonicalization=sameas_default,
+        allow_extended_cardinality=False,
         unique_name_assumption_for_cardinality=choose(unique_name_assumption_for_cardinality, False),
     )
 
@@ -695,9 +710,12 @@ def _build_engine_stage_summary(
 
     def classify_node(node: ProfileNode) -> None:
         if node.name.startswith("super_dag_group"):
-            add_total("engine preprocessing", max(node.self_ms, 0.0))
+            add_total("engine iterations", max(node.self_ms, 0.0))
         elif node.name.startswith("iteration_") or node.name.startswith("necessary_iteration_"):
-            add_total("engine preprocessing", max(node.self_ms, 0.0))
+            add_total("engine iterations", max(node.self_ms, 0.0))
+        if node.name == "unattributed_runtime":
+            add_total("engine preprocessing", node.elapsed_ms_inclusive)
+            return
         if node.name in {"seed_admissibility_input", "seed_closure_verification_input"}:
             add_total("graph lowering", node.elapsed_ms_inclusive)
             return
@@ -715,7 +733,14 @@ def _build_engine_stage_summary(
         elif node.name in {"schema_setup", "reasoner_setup", "dag_compile"}:
             add_total("engine preprocessing", node.elapsed_ms_inclusive)
             return
-        elif node.name in {"dag_eval", "dag_eval_total", "assertion_update", "assertion_update_total"}:
+        elif node.name in {
+            "dag_eval",
+            "dag_eval_total",
+            "assertion_update",
+            "assertion_update_total",
+            "candidate_scan_total",
+            "native_dataset_update",
+        }:
             add_total("engine iterations", node.elapsed_ms_inclusive)
             return
         elif node.name in {
@@ -729,7 +754,7 @@ def _build_engine_stage_summary(
         }:
             # Container self-time in these phases is still real reasoning work, but it is
             # orchestration / setup-heavy host work rather than DAG eval itself.
-            add_total("engine preprocessing", max(node.self_ms, 0.0))
+            add_total("engine iterations", max(node.self_ms, 0.0))
         elif node.name in {"sameas", "sameas_state_init"}:
             add_total("identity normalization", node.elapsed_ms_inclusive)
             return
@@ -1260,9 +1285,22 @@ def _build_engine_profile_tree(engine_result: EngineQueryResult) -> tuple[Profil
             if engine_result.stratified_reporting_compile_elapsed_ms:
                 assignment_reporting.add_child(ProfileNode("final_reporting_compile", "final reporting compile", engine_result.stratified_reporting_compile_elapsed_ms, meta={"category": "host_runtime"}))
 
-    warnings = validate_profile_tree(root)
     disjoint_top_level_elapsed_ms = sum(child.elapsed_ms_inclusive for child in root.children)
     residual = root.elapsed_ms_inclusive - disjoint_top_level_elapsed_ms
+    root_tol = profile_tolerance_ms(root.elapsed_ms_inclusive)
+    if residual > root_tol:
+        root.add_child(
+            ProfileNode(
+                name="unattributed_runtime",
+                label="unattributed runtime",
+                elapsed_ms_inclusive=residual,
+                meta={"category": "host_runtime"},
+            )
+        )
+        disjoint_top_level_elapsed_ms = sum(child.elapsed_ms_inclusive for child in root.children)
+        residual = root.elapsed_ms_inclusive - disjoint_top_level_elapsed_ms
+
+    warnings = validate_profile_tree(root)
     root_tol = profile_tolerance_ms(root.elapsed_ms_inclusive)
     if abs(residual) > root_tol:
         warnings.append(
@@ -1379,12 +1417,16 @@ def _collect_supported_negative_blocked_members_by_target(
     dataset: ReasoningDataset,
     target_classes: Sequence[URIRef],
     threshold: float,
+    *,
+    negative_materialization_result=None,
 ) -> Dict[URIRef, Set[Identifier]]:
-    negative_materialization = materialize_negative_class_inferences(
-        dataset=dataset,
-        target_classes=target_classes,
-        threshold=threshold,
-    )
+    negative_materialization = negative_materialization_result
+    if negative_materialization is None:
+        negative_materialization = materialize_negative_class_inferences(
+            dataset=dataset,
+            target_classes=target_classes,
+            threshold=threshold,
+        )
     negative_blockers = materialize_negative_class_blockers(
         dataset=negative_materialization.dataset,
         target_classes=target_classes,
@@ -1401,6 +1443,39 @@ def _collect_supported_negative_blocked_members_by_target(
     return blocked_members_by_target
 
 
+def _collect_supported_negative_certified_members_by_target(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[URIRef],
+    threshold: float,
+    *,
+    negative_materialization_result=None,
+) -> Dict[URIRef, Set[Identifier]]:
+    negative_materialization = negative_materialization_result
+    if negative_materialization is None:
+        negative_materialization = materialize_negative_class_inferences(
+            dataset=dataset,
+            target_classes=target_classes,
+            threshold=threshold,
+        )
+    certified_members_by_target: Dict[URIRef, Set[Identifier]] = {
+        target_term: set() for target_term in target_classes
+    }
+    node_types = negative_materialization.dataset.kg.node_types.detach().cpu()
+    for target_term in target_classes:
+        class_idx = negative_materialization.dataset.mapping.class_to_idx.get(target_term)
+        if class_idx is None:
+            continue
+        positive_nodes = torch.nonzero(
+            node_types[:, class_idx] >= threshold,
+            as_tuple=False,
+        ).flatten().tolist()
+        for node_idx in positive_nodes:
+            certified_members_by_target[target_term].add(
+                negative_materialization.dataset.mapping.node_terms[node_idx]
+            )
+    return certified_members_by_target
+
+
 def _certify_supported_admissibility_members(
     *,
     dataset: ReasoningDataset,
@@ -1408,16 +1483,46 @@ def _certify_supported_admissibility_members(
     target_classes: Sequence[URIRef],
     threshold: float,
     negative_completeness_by_target: Dict[URIRef, bool],
+    enable_negative_verification: bool,
+    enable_negative_materialization: bool,
 ) -> Dict[URIRef, Set[Identifier]]:
+    certified_members: Dict[URIRef, Set[Identifier]] = {
+        target_term: set() for target_term in target_classes
+    }
+    blocked_members: Dict[URIRef, Set[Identifier]] = {
+        target_term: set() for target_term in target_classes
+    }
+    negative_materialization_result = None
+    if enable_negative_materialization or enable_negative_verification:
+        negative_materialization_result = materialize_negative_class_inferences(
+            dataset=dataset,
+            target_classes=target_classes,
+            threshold=threshold,
+        )
+    if enable_negative_materialization and negative_materialization_result is not None:
+        certified_members = _collect_supported_negative_certified_members_by_target(
+            dataset,
+            target_classes,
+            threshold,
+            negative_materialization_result=negative_materialization_result,
+        )
+    augmented_members: Dict[URIRef, Set[Identifier]] = {}
+    for target_term in target_classes:
+        augmented_members[target_term] = (
+            set(members_by_target.get(target_term, set()))
+            | certified_members.get(target_term, set())
+        )
     filtered_members = _filter_members_by_target_for_negative_completeness(
-        members_by_target,
+        augmented_members,
         negative_completeness_by_target,
     )
-    blocked_members = _collect_supported_negative_blocked_members_by_target(
-        dataset,
-        target_classes,
-        threshold,
-    )
+    if enable_negative_verification:
+        blocked_members = _collect_supported_negative_blocked_members_by_target(
+            dataset,
+            target_classes,
+            threshold,
+            negative_materialization_result=negative_materialization_result,
+        )
     return _remove_blocked_members_by_target(filtered_members, blocked_members)
 
 
@@ -1618,6 +1723,7 @@ def resolve_target_classes(
     include_type_edges: bool = False,
     materialize_hierarchy: Optional[bool] = None,
     augment_property_domain_range: Optional[bool] = None,
+    allow_extended_cardinality: bool = True,
 ) -> TargetResolutionResult:
     ontology_graph = schema_graph
 
@@ -1667,6 +1773,7 @@ def resolve_target_classes(
                 augment_property_domain_range=member_query_plan.augment_property_domain_range.enabled,
                 dependency_analysis=dependency_analysis,
                 compile_context=compile_context,
+                allow_extended_cardinality=allow_extended_cardinality,
                 **query_compile_kwargs,
             )
             if not _dag_is_simple_disjointness_query(member_dag):
@@ -1683,6 +1790,7 @@ def resolve_target_classes(
                     mapping,
                     target_term,
                     compile_context=compile_context,
+                    allow_extended_cardinality=allow_extended_cardinality,
                 )
             else:
                 query_plan = plan_reasoning_preprocessing(
@@ -1720,6 +1828,7 @@ def resolve_target_classes(
                             augment_property_domain_range=cycle_query_plan.augment_property_domain_range.enabled,
                             dependency_analysis=dependency_analysis,
                             compile_context=compile_context,
+                            allow_extended_cardinality=allow_extended_cardinality,
                             **query_compile_kwargs,
                         )
                         if not _dag_is_positive_monotone(cycle_dag):
@@ -1767,6 +1876,7 @@ def resolve_target_classes(
                     augment_property_domain_range=query_plan.augment_property_domain_range.enabled,
                     dependency_analysis=dependency_analysis,
                     compile_context=compile_context,
+                    allow_extended_cardinality=allow_extended_cardinality,
                     **query_compile_kwargs,
                 )
                 if (
@@ -2004,6 +2114,7 @@ def _compile_and_evaluate_query_dataset(
     threshold: float,
     engine_mode: str,
     augment_property_domain_range: Optional[bool],
+    allow_extended_cardinality: bool = True,
     dependency_analysis: Optional[NamedClassDependencyAnalysis] = None,
     compile_context: Optional[OntologyCompileContext] = None,
     compile_graph: Optional[Graph] = None,
@@ -2032,6 +2143,7 @@ def _compile_and_evaluate_query_dataset(
             augment_property_domain_range=query_plan.augment_property_domain_range.enabled,
             dependency_analysis=dependency_analysis,
             compile_context=compile_context,
+            allow_extended_cardinality=allow_extended_cardinality,
             **compile_kwargs,
         )
         dags_by_target[target_term] = dag
@@ -2280,6 +2392,9 @@ def _evaluate_query_snapshot(
     augment_property_domain_range: Optional[bool],
     native_sameas_canonicalization: bool = False,
     initial_dataset: Optional[ReasoningDataset] = None,
+    compile_context: Optional[OntologyCompileContext] = None,
+    dependency_analysis: Optional[NamedClassDependencyAnalysis] = None,
+    allow_extended_cardinality: bool = True,
 ) -> QueryEvaluationSnapshot:
     dataset_build_elapsed_ms = 0.0
     hierarchy_elapsed_ms = 0.0
@@ -2349,12 +2464,14 @@ def _evaluate_query_snapshot(
         kgraph_negative_helper_elapsed_ms += negative_helper_ms
         kgraph_literal_feature_elapsed_ms += literal_feature_ms
         kgraph_adjacency_elapsed_ms += adjacency_ms
-    compile_context = build_ontology_compile_context(
-        schema_graph,
-        schema_graph=schema_graph,
-        sameas_source_graph=schema_graph,
-    )
-    dependency_analysis = compile_context.dependency_analysis
+    if compile_context is None:
+        compile_context = build_ontology_compile_context(
+            schema_graph,
+            schema_graph=schema_graph,
+            sameas_source_graph=schema_graph,
+        )
+    if dependency_analysis is None:
+        dependency_analysis = compile_context.dependency_analysis
 
     helper_cycle_classes: Set[URIRef] = set()
     for target_term in target_classes:
@@ -2382,6 +2499,7 @@ def _evaluate_query_snapshot(
             threshold=threshold,
             engine_mode=engine_mode,
             augment_property_domain_range=augment_property_domain_range,
+            allow_extended_cardinality=allow_extended_cardinality,
             dependency_analysis=dependency_analysis,
             compile_context=compile_context,
             compile_graph=schema_graph,
@@ -2418,6 +2536,7 @@ def _evaluate_query_snapshot(
                 threshold=threshold,
                 engine_mode=engine_mode,
                 augment_property_domain_range=augment_property_domain_range,
+                allow_extended_cardinality=allow_extended_cardinality,
                 dependency_analysis=dependency_analysis,
                 compile_context=compile_context,
                 compile_graph=schema_graph,
@@ -2449,6 +2568,7 @@ def _evaluate_query_snapshot(
         threshold=threshold,
         engine_mode=engine_mode,
         augment_property_domain_range=augment_property_domain_range,
+        allow_extended_cardinality=allow_extended_cardinality,
         dependency_analysis=dependency_analysis,
         compile_context=compile_context,
         compile_graph=schema_graph,
@@ -2542,6 +2662,7 @@ def run_engine_queries(
     enable_negative_verification: Optional[bool] = None,
     enable_negative_materialization: bool = False,
     enable_super_dag: bool = False,
+    allow_extended_cardinality: bool = True,
     unique_name_assumption_for_cardinality: bool = False,
 ) -> EngineQueryResult:
     engine_mode = normalize_engine_mode_name(engine_mode)
@@ -2616,6 +2737,18 @@ def run_engine_queries(
     query_input_data_graph = data_graph
     query_input_dataset: Optional[ReasoningDataset] = None
     negative_completeness_by_target: Dict[URIRef, bool] = {}
+    resolved_negative_verification = (
+        True if enable_negative_verification is None else enable_negative_verification
+    )
+    shared_query_compile_context: Optional[OntologyCompileContext] = None
+    shared_query_dependency_analysis: Optional[NamedClassDependencyAnalysis] = None
+    if engine_mode in {"admissibility", "filtered_admissibility", "scored_semantic_alignment"}:
+        shared_query_compile_context = build_ontology_compile_context(
+            schema_graph,
+            schema_graph=schema_graph,
+            sameas_source_graph=schema_graph,
+        )
+        shared_query_dependency_analysis = shared_query_compile_context.dependency_analysis
 
     if engine_mode in {"admissibility", "filtered_admissibility", "scored_semantic_alignment"}:
         negative_support_status_by_target = collect_negative_fragment_support_status(
@@ -2650,6 +2783,7 @@ def run_engine_queries(
                     threshold=threshold,
                     device=device_to_use,
                     enable_super_dag=enable_super_dag,
+                    allow_extended_cardinality=allow_extended_cardinality,
                     unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                 )
                 if positive_result.profile_tree is not None:
@@ -2674,6 +2808,7 @@ def run_engine_queries(
                 threshold=threshold,
                 device=device_to_use,
                 enable_super_dag=enable_super_dag,
+                allow_extended_cardinality=allow_extended_cardinality,
                 unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
             )
         iterations = positive_result.iterations
@@ -2754,6 +2889,7 @@ def run_engine_queries(
                     threshold=threshold,
                     device=device_to_use,
                     enable_super_dag=enable_super_dag,
+                    allow_extended_cardinality=allow_extended_cardinality,
                     conflict_policy=ConflictPolicy(conflict_policy),
                     enable_negative_verification=(True if enable_negative_verification is None else enable_negative_verification),
                     enable_negative_materialization=enable_negative_materialization,
@@ -2780,6 +2916,7 @@ def run_engine_queries(
                 threshold=threshold,
                 device=device_to_use,
                 enable_super_dag=enable_super_dag,
+                allow_extended_cardinality=allow_extended_cardinality,
                 conflict_policy=ConflictPolicy(conflict_policy),
                 enable_negative_verification=(True if enable_negative_verification is None else enable_negative_verification),
                 enable_negative_materialization=enable_negative_materialization,
@@ -2839,6 +2976,9 @@ def run_engine_queries(
                     augment_property_domain_range=augment_property_domain_range,
                     native_sameas_canonicalization=native_sameas_canonicalization,
                     initial_dataset=query_input_dataset,
+                    compile_context=shared_query_compile_context,
+                    dependency_analysis=shared_query_dependency_analysis,
+                    allow_extended_cardinality=allow_extended_cardinality,
                 )
                 if raw_snapshot.profile_tree is not None:
                     raw_node.children = [
@@ -2864,6 +3004,9 @@ def run_engine_queries(
                 augment_property_domain_range=augment_property_domain_range,
                 native_sameas_canonicalization=native_sameas_canonicalization,
                 initial_dataset=query_input_dataset,
+                compile_context=shared_query_compile_context,
+                dependency_analysis=shared_query_dependency_analysis,
+                allow_extended_cardinality=allow_extended_cardinality,
             )
         raw_members_by_target = _certify_supported_admissibility_members(
             dataset=raw_snapshot.dataset,
@@ -2871,6 +3014,8 @@ def run_engine_queries(
             target_classes=target_classes,
             threshold=threshold,
             negative_completeness_by_target=negative_completeness_by_target,
+            enable_negative_verification=resolved_negative_verification,
+            enable_negative_materialization=enable_negative_materialization,
         )
         current_members_by_target = _clone_members_by_target(raw_members_by_target)
         stable_snapshot = raw_snapshot
@@ -2939,6 +3084,9 @@ def run_engine_queries(
                             augment_property_domain_range=augment_property_domain_range,
                             native_sameas_canonicalization=native_sameas_canonicalization,
                             initial_dataset=augmented_dataset,
+                            compile_context=shared_query_compile_context,
+                            dependency_analysis=shared_query_dependency_analysis,
+                            allow_extended_cardinality=allow_extended_cardinality,
                         )
                         if stable_snapshot.profile_tree is not None:
                             iteration_node.children = [
@@ -2975,6 +3123,8 @@ def run_engine_queries(
                         target_classes=target_classes,
                         threshold=threshold,
                         negative_completeness_by_target=negative_completeness_by_target,
+                        enable_negative_verification=resolved_negative_verification,
+                        enable_negative_materialization=enable_negative_materialization,
                     )
                     next_members_by_target, changed = _intersect_members_by_target_in_order(
                         current_members_by_target,
@@ -3014,6 +3164,9 @@ def run_engine_queries(
                     augment_property_domain_range=augment_property_domain_range,
                     native_sameas_canonicalization=native_sameas_canonicalization,
                     initial_dataset=augmented_dataset,
+                    compile_context=shared_query_compile_context,
+                    dependency_analysis=shared_query_dependency_analysis,
+                    allow_extended_cardinality=allow_extended_cardinality,
                 )
                 dataset_build_elapsed_ms += stable_snapshot.dataset_build_elapsed_ms
                 hierarchy_elapsed_ms += stable_snapshot.hierarchy_elapsed_ms
@@ -3045,6 +3198,8 @@ def run_engine_queries(
                     target_classes=target_classes,
                     threshold=threshold,
                     negative_completeness_by_target=negative_completeness_by_target,
+                    enable_negative_verification=resolved_negative_verification,
+                    enable_negative_materialization=enable_negative_materialization,
                 )
                 next_members_by_target, changed = _intersect_members_by_target_in_order(
                     current_members_by_target,
@@ -3114,8 +3269,9 @@ def run_engine_queries(
                     threshold=threshold,
                     device=device_to_use,
                     enable_super_dag=enable_super_dag,
+                    allow_extended_cardinality=allow_extended_cardinality,
                     conflict_policy=ConflictPolicy.SUPPRESS_DERIVED_KEEP_ASSERTED,
-                    enable_negative_verification=(True if enable_negative_verification is None else enable_negative_verification),
+                    enable_negative_verification=resolved_negative_verification,
                 )
                 if stratified_result.profile_tree is not None:
                     closure_node.children = [
@@ -3140,8 +3296,9 @@ def run_engine_queries(
                 threshold=threshold,
                 device=device_to_use,
                 enable_super_dag=enable_super_dag,
+                allow_extended_cardinality=allow_extended_cardinality,
                 conflict_policy=ConflictPolicy.SUPPRESS_DERIVED_KEEP_ASSERTED,
-                enable_negative_verification=(True if enable_negative_verification is None else enable_negative_verification),
+                enable_negative_verification=resolved_negative_verification,
             )
 
         if engine_profiler is not None:
@@ -3281,6 +3438,9 @@ def run_engine_queries(
                     augment_property_domain_range=augment_property_domain_range,
                     native_sameas_canonicalization=native_sameas_canonicalization,
                     initial_dataset=query_input_dataset,
+                    compile_context=shared_query_compile_context,
+                    dependency_analysis=shared_query_dependency_analysis,
+                    allow_extended_cardinality=allow_extended_cardinality,
                 )
                 if snapshot.profile_tree is not None:
                     admissibility_node.children = [
@@ -3306,6 +3466,9 @@ def run_engine_queries(
                 augment_property_domain_range=augment_property_domain_range,
                 native_sameas_canonicalization=native_sameas_canonicalization,
                 initial_dataset=query_input_dataset,
+                compile_context=shared_query_compile_context,
+                dependency_analysis=shared_query_dependency_analysis,
+                    allow_extended_cardinality=allow_extended_cardinality,
             )
         dataset = snapshot.dataset
         members_by_target = _certify_supported_admissibility_members(
@@ -3314,6 +3477,8 @@ def run_engine_queries(
             target_classes=target_classes,
             threshold=threshold,
             negative_completeness_by_target=negative_completeness_by_target,
+            enable_negative_verification=resolved_negative_verification,
+            enable_negative_materialization=enable_negative_materialization,
         )
         scores_by_target = _build_binary_scores(
             snapshot.dataset.mapping.node_terms,
@@ -4365,6 +4530,132 @@ def run_owlapi_reasoner_assertion_consistency_checks(
         shutil.rmtree(temp_root, ignore_errors=True)
 
 
+def run_owlapi_reasoner_assertion_entailment_checks(
+    ontology_graph: Graph,
+    assertion_pairs: Sequence[Tuple[Identifier, URIRef]],
+    *,
+    backend_name: str,
+    reasoner_name: str,
+    owlapi_home: Optional[str] = None,
+    java_command: str = "java",
+    javac_command: str = "javac",
+    java_options: Optional[Sequence[str]] = None,
+    timeout_seconds: Optional[float] = None,
+) -> AssertionEntailmentCheckResult:
+    classpath = _resolve_elk_classpath(
+        elk_classpath=None,
+        elk_jar=None,
+        owlapi_home=owlapi_home,
+    )
+    if not classpath:
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error="No OWLAPI classpath could be resolved.",
+        )
+
+    workspace_temp_root = Path.cwd() / ".tmp" / "owlapi-oracle"
+    workspace_temp_root.mkdir(parents=True, exist_ok=True)
+    temp_root = workspace_temp_root / f"dag-owlapi-entailment-{uuid.uuid4().hex}"
+    temp_root.mkdir(parents=True, exist_ok=False)
+    try:
+        helper_dir = _compile_owlapi_helper(classpath=classpath, javac_command=javac_command)
+        ontology_path = temp_root / "ontology.owl"
+        checks_path = temp_root / "checks.tsv"
+
+        ontology_xml = ontology_graph.serialize(format="xml")
+        if isinstance(ontology_xml, bytes):
+            ontology_path.write_bytes(ontology_xml)
+        else:
+            ontology_path.write_text(ontology_xml, encoding="utf-8")
+
+        checks_path.write_text(
+            "".join(
+                f"{idx}\t{str(node_term)}\t{str(target_term)}\n"
+                for idx, (node_term, target_term) in enumerate(assertion_pairs)
+                if isinstance(node_term, URIRef)
+            ),
+            encoding="utf-8",
+        )
+
+        run_classpath = os.pathsep.join([str(helper_dir), classpath])
+        cmd = [java_command]
+        if java_options:
+            cmd.extend(java_options)
+        cmd.extend(
+            [
+                "-cp",
+                run_classpath,
+                "OwlapiOracleRunner",
+                "--check-entailments",
+                reasoner_name,
+                str(ontology_path),
+                str(checks_path),
+            ]
+        )
+        completed = subprocess.run(
+            cmd,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+
+        elapsed_ms = 0.0
+        setup_elapsed_ms = 0.0
+        postprocess_elapsed_ms = 0.0
+        per_assertion_entailed: Dict[str, bool] = {}
+        for raw_line in completed.stdout.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            parts = line.split("\t")
+            if parts[0] == "ELAPSED_MS" and len(parts) == 2:
+                elapsed_ms = float(parts[1])
+            elif parts[0] == "SETUP_MS" and len(parts) == 2:
+                setup_elapsed_ms = float(parts[1])
+            elif parts[0] == "POSTPROCESS_MS" and len(parts) == 2:
+                postprocess_elapsed_ms = float(parts[1])
+            elif parts[0] == "ENTAILMENT" and len(parts) == 3:
+                per_assertion_entailed[parts[1]] = parts[2] == "ENTAILED"
+        if setup_elapsed_ms or postprocess_elapsed_ms:
+            elapsed_ms = max(elapsed_ms, setup_elapsed_ms + postprocess_elapsed_ms)
+
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=elapsed_ms,
+            setup_elapsed_ms=setup_elapsed_ms,
+            postprocess_elapsed_ms=postprocess_elapsed_ms,
+            per_assertion_entailed=per_assertion_entailed,
+            status="ok",
+        )
+    except subprocess.CalledProcessError as exc:
+        error_text = exc.stderr.strip() or exc.stdout.strip() or str(exc)
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=error_text,
+        )
+    except subprocess.TimeoutExpired:
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="timeout",
+            error=f"Timed out after {timeout_seconds} seconds.",
+        )
+    except Exception as exc:
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(temp_root, ignore_errors=True)
+
+
 def _format_member_rows(
     terms: Iterable[Identifier],
     *,
@@ -4601,6 +4892,7 @@ def run_oracle_comparison(
         include_type_edges=include_type_edges,
         materialize_hierarchy=profile_options.materialize_hierarchy,
         augment_property_domain_range=profile_options.augment_property_domain_range,
+        allow_extended_cardinality=profile_options.allow_extended_cardinality,
     )
     resolution_elapsed_ms = (perf_counter() - resolution_t0) * 1000.0
     _progress("Finished resolving target classes.")
@@ -4636,6 +4928,7 @@ def run_oracle_comparison(
         enable_negative_verification=profile_options.enable_negative_verification,
         enable_negative_materialization=profile_options.enable_negative_materialization,
         enable_super_dag=(super_dag == "on"),
+        allow_extended_cardinality=profile_options.allow_extended_cardinality,
         unique_name_assumption_for_cardinality=profile_options.unique_name_assumption_for_cardinality,
     )
     _progress("Finished engine run.")

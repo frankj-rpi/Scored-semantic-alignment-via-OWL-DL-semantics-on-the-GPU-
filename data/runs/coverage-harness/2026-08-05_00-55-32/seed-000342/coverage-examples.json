@@ -1,0 +1,97 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node0>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node1>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node4>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "forall",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node4>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "forall",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node5>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "forall",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node6>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "forall",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:342#node7>",
+      "profile": "gpu-dl",
+      "seed": 342,
+      "target_class": "urn:dag-consistency:342#TargetClass3"
+    }
+  ],
+  "false_positives": []
+}

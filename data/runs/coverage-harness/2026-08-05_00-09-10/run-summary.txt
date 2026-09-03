@@ -1,0 +1,61 @@
+=== Coverage Harness ===
+Engine mode: admissibility
+Engine profile: gpu-dl
+Oracle backend: openllet
+Oracle timeout: 20.0 s
+Requested cases: 20
+Generated base-consistent cases: 6
+Generation attempts: 80
+Oracle-completed cases: 6
+Oracle timeouts: 0
+Oracle errors: 0
+Engine novel pairs: 89
+Oracle novel pairs: 108
+Consistency-verified claims: 89
+Inconsistent claims: 0
+Aux query true positives: 82
+Aux query false negatives: 26
+Consistency precision: 1.0000
+Aux query recall: 0.7593
+Inconsistent-claim rate over engine claims: 0.0000
+Saved cases: data\runs\coverage-harness\2026-08-05_00-09-10
+
+Stage timings:
+  - Random case generation: 221.242 ms
+  - Base consistency filtering: 80317.958 ms
+  - Engine runs: 359.289 ms
+  - Openllet runs: 26792.809 ms
+
+Coverage buckets by construct set:
+  - [datatype, exists, has-self, has-value, intersection, nominal, reflexive, subclass] engine=1, oracle=8, verified=1, inconsistent=0, query_tp=1, query_fn=7, consistency_precision=1.000, aux_query_recall=0.125
+      fn example: seed=76, node=<urn:dag-consistency:76#node0>, target=<urn:dag-consistency:76#TargetClass1>
+      fn example: seed=76, node=<urn:dag-consistency:76#node1>, target=<urn:dag-consistency:76#TargetClass1>
+      fn example: seed=76, node=<urn:dag-consistency:76#node2>, target=<urn:dag-consistency:76#TargetClass1>
+  - [data-oneof, datatype, exists, has-key, intersection, nominal, subclass] engine=0, oracle=7, verified=0, inconsistent=0, query_tp=0, query_fn=7, consistency_precision=0.000, aux_query_recall=0.000
+      fn example: seed=64, node=<urn:dag-consistency:64#node0>, target=<urn:dag-consistency:64#TargetClass3>
+      fn example: seed=64, node=<urn:dag-consistency:64#node1>, target=<urn:dag-consistency:64#TargetClass3>
+      fn example: seed=64, node=<urn:dag-consistency:64#node2>, target=<urn:dag-consistency:64#TargetClass3>
+  - [atomic, datatype, exists, has-value, intersection, nominal, range, subclass, union] engine=14, oracle=18, verified=14, inconsistent=0, query_tp=14, query_fn=4, consistency_precision=1.000, aux_query_recall=0.778
+      fn example: seed=64, node=<urn:dag-consistency:64#node1>, target=<urn:dag-consistency:64#TargetClass1>
+      fn example: seed=64, node=<urn:dag-consistency:64#node2>, target=<urn:dag-consistency:64#TargetClass1>
+      fn example: seed=64, node=<urn:dag-consistency:64#node6>, target=<urn:dag-consistency:64#TargetClass1>
+  - [has-key, nominal] engine=2, oracle=4, verified=2, inconsistent=0, query_tp=2, query_fn=2, consistency_precision=1.000, aux_query_recall=0.500
+      fn example: seed=8, node=<urn:dag-consistency:8#node5>, target=<urn:dag-consistency:8#TargetClass0>
+      fn example: seed=52, node=<urn:dag-consistency:52#node4>, target=<urn:dag-consistency:52#TargetClass1>
+  - [has-self, subclass] engine=15, oracle=16, verified=15, inconsistent=0, query_tp=15, query_fn=1, consistency_precision=1.000, aux_query_recall=0.938
+      fn example: seed=8, node=<urn:dag-consistency:8#node5>, target=<urn:dag-consistency:8#TargetClass2>
+  - [atomic, datatype, domain, exists, intersection, subclass, union] engine=7, oracle=8, verified=7, inconsistent=0, query_tp=7, query_fn=1, consistency_precision=1.000, aux_query_recall=0.875
+      fn example: seed=64, node=<urn:dag-consistency:64#node7>, target=<urn:dag-consistency:64#TargetClass0>
+  - [has-self, reflexive, subclass] engine=7, oracle=8, verified=7, inconsistent=0, query_tp=7, query_fn=1, consistency_precision=1.000, aux_query_recall=0.875
+      fn example: seed=8, node=<urn:dag-consistency:8#node5>, target=<urn:dag-consistency:8#TargetClass1>
+  - [atomic, data-oneof, datatype, exists, intersection, nominal, range, subclass, union] engine=6, oracle=7, verified=6, inconsistent=0, query_tp=6, query_fn=1, consistency_precision=1.000, aux_query_recall=0.857
+      fn example: seed=64, node=<urn:dag-consistency:64#node7>, target=<urn:dag-consistency:64#TargetClass2>
+  - [atomic, exists, has-self, intersection, range, subclass, union] engine=6, oracle=7, verified=6, inconsistent=0, query_tp=6, query_fn=1, consistency_precision=1.000, aux_query_recall=0.857
+      fn example: seed=52, node=<urn:dag-consistency:52#node4>, target=<urn:dag-consistency:52#TargetClass3>
+  - [datatype, exists, subclass] engine=5, oracle=6, verified=5, inconsistent=0, query_tp=5, query_fn=1, consistency_precision=1.000, aux_query_recall=0.833
+      fn example: seed=52, node=<urn:dag-consistency:52#node4>, target=<urn:dag-consistency:52#TargetClass2>
+  - [atomic, domain, exists, has-self, has-value, intersection, nominal, subclass, union] engine=8, oracle=8, verified=8, inconsistent=0, query_tp=8, query_fn=0, consistency_precision=1.000, aux_query_recall=1.000
+  - [exists, has-self, subclass, union] engine=6, oracle=6, verified=6, inconsistent=0, query_tp=6, query_fn=0, consistency_precision=1.000, aux_query_recall=1.000
+  - [exists, has-value, negative-object-property, nominal, subclass] engine=4, oracle=4, verified=4, inconsistent=0, query_tp=4, query_fn=0, consistency_precision=1.000, aux_query_recall=1.000
+  - [data-oneof, datatype, exists, intersection, nominal, subclass] engine=1, oracle=1, verified=1, inconsistent=0, query_tp=1, query_fn=0, consistency_precision=1.000, aux_query_recall=1.000
+  - [atomic, disjoint, negation] engine=7, oracle=0, verified=7, inconsistent=0, query_tp=0, query_fn=0, consistency_precision=1.000, aux_query_recall=0.000

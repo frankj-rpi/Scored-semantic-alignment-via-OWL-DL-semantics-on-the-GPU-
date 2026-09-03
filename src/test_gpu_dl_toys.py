@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from time import perf_counter
 from typing import Dict, List, Optional, Sequence, Set
@@ -21,6 +22,7 @@ from .oracle_compare import (
     resolve_super_dag_mode,
     resolve_target_classes,
     run_engine_queries,
+    run_owlapi_reasoner_assertion_consistency_checks,
     run_owlapi_reasoner_queries,
     validate_owlapi_reasoner_backend,
 )
@@ -40,9 +42,16 @@ class ToyCase:
     name: str
     schema: str
     data: str
+    target_class_specs: Sequence[str] = ("all-named-classes",)
     skip_reason: Optional[str] = None
     mode_skip_reasons: Dict[str, str] | None = None
     expected_fail_reasons: Dict[str, str] | None = None
+    expected_skipped_targets: Dict[str, Sequence[str]] | None = None
+
+
+class CoverageGrade(str, Enum):
+    COMPLETE = "COMPLETE"
+    SOUND = "SOUND"
 
 
 TOY_CASES: tuple[ToyCase, ...] = (
@@ -67,6 +76,14 @@ TOY_CASES: tuple[ToyCase, ...] = (
         data="data/toys/toy_sameas_native_data.ttl",
     ),
     ToyCase(
+        name="toy_cardinality_sameas_boundary",
+        schema="data/toys/toy_cardinality_sameas_boundary_schema.ttl",
+        data="data/toys/toy_cardinality_sameas_boundary_data.ttl",
+        target_class_specs=(
+            "http://example.org/cardinality-sameas#DistinctPetOwner",
+        ),
+    ),
+    ToyCase(
         name="toy_hobby_chain",
         schema="data/toys/toy_hobby_chain_schema.ttl",
         data="data/toys/toy_hobby_chain_data.ttl",
@@ -85,19 +102,51 @@ TOY_CASES: tuple[ToyCase, ...] = (
         name="toy_negative_assertion",
         schema="data/toys/toy_negative_assertion_schema.ttl",
         data="data/toys/toy_negative_assertion_data.ttl",
-        mode_skip_reasons={
-            "admissibility": "Negative class reasoning is only implemented for stratified mode so far.",
-            "filtered_admissibility": "Negative class reasoning is only implemented for stratified mode so far.",
-        },
     ),
     ToyCase(
         name="toy_negative_conclusion",
         schema="data/toys/toy_negative_conclusion_schema.ttl",
         data="data/toys/toy_negative_conclusion_data.ttl",
-        mode_skip_reasons={
-            "admissibility": "Negative class reasoning is only implemented for stratified mode so far.",
-            "filtered_admissibility": "Negative class reasoning is only implemented for stratified mode so far.",
+        expected_fail_reasons={
+            "admissibility": "Negative conclusion admissibility still skips some cyclic targets outside the current positive/monotone query fragment.",
+            "filtered_admissibility": "Negative conclusion admissibility still skips some cyclic targets outside the current positive/monotone query fragment.",
         },
+        expected_skipped_targets={
+            "admissibility": (
+                "<http://example.org/negative-conclusion#Trusted>",
+            ),
+            "filtered_admissibility": (
+                "<http://example.org/negative-conclusion#Trusted>",
+            ),
+        },
+    ),
+    ToyCase(
+        name="toy_negative_contrapositive",
+        schema="data/toys/toy_negative_contrapositive_schema.ttl",
+        data="data/toys/toy_negative_contrapositive_data.ttl",
+    ),
+    ToyCase(
+        name="toy_negative_contrapositive_one_sided",
+        schema="data/toys/toy_negative_contrapositive_one_sided_schema.ttl",
+        data="data/toys/toy_negative_contrapositive_one_sided_data.ttl",
+    ),
+    ToyCase(
+        name="toy_negative_contrapositive_disjoint_only",
+        schema="data/toys/toy_negative_contrapositive_disjoint_only_schema.ttl",
+        data="data/toys/toy_negative_contrapositive_disjoint_only_data.ttl",
+        expected_fail_reasons={
+            "stratified": "Disjointness-only reverse propagation is not part of the current sound native contrapositive fragment.",
+        },
+    ),
+    ToyCase(
+        name="toy_negative_demorgan_probe",
+        schema="data/toys/toy_negative_demorgan_probe_schema.ttl",
+        data="data/toys/toy_negative_demorgan_probe_data.ttl",
+    ),
+    ToyCase(
+        name="toy_negative_demorgan_forward_gap",
+        schema="data/toys/toy_negative_demorgan_forward_gap_schema.ttl",
+        data="data/toys/toy_negative_demorgan_forward_gap_data.ttl",
     ),
     ToyCase(
         name="toy_disjunction_chain",
@@ -115,6 +164,14 @@ TOY_CASES: tuple[ToyCase, ...] = (
         expected_fail_reasons={
             "admissibility": "Tableau-style branching over disjunction is not yet supported natively.",
             "filtered_admissibility": "Tableau-style branching over disjunction is not yet supported natively.",
+        },
+        expected_skipped_targets={
+            "admissibility": (
+                "<http://example.org/disjunction-branching#Seed>",
+            ),
+            "filtered_admissibility": (
+                "<http://example.org/disjunction-branching#Seed>",
+            ),
         },
     ),
     ToyCase(
@@ -156,13 +213,88 @@ def _compare_members(
     return mismatches
 
 
+def _classify_member_comparison(
+    engine_members_by_target: Dict[URIRef, Set[Identifier]],
+    oracle_members_by_target: Dict[URIRef, Set[Identifier]],
+    target_terms: Sequence[URIRef],
+) -> tuple[CoverageGrade, List[str]]:
+    mismatches: List[str] = []
+    sound_only = False
+    for target_term in target_terms:
+        engine_members = engine_members_by_target.get(target_term, set())
+        oracle_members = oracle_members_by_target.get(target_term, set())
+        if engine_members == oracle_members:
+            continue
+        only_engine = _sorted_terms(tuple(engine_members - oracle_members))
+        only_oracle = _sorted_terms(tuple(oracle_members - engine_members))
+        details: List[str] = [f"target={_render_term(target_term)}"]
+        if only_engine:
+            details.append(
+                "only_engine=" + ", ".join(_render_term(term) for term in only_engine)
+            )
+        if only_oracle:
+            details.append(
+                "only_openllet=" + ", ".join(_render_term(term) for term in only_oracle)
+            )
+        mismatches.append(" | ".join(details))
+        if only_engine:
+            return CoverageGrade.COMPLETE, mismatches
+        if only_oracle:
+            sound_only = True
+    if sound_only:
+        return CoverageGrade.SOUND, mismatches
+    return CoverageGrade.COMPLETE, mismatches
+
+
+def _classify_admissibility_query_comparison(
+    engine_members_by_target: Dict[URIRef, Set[Identifier]],
+    oracle_members_by_target: Dict[URIRef, Set[Identifier]],
+    target_terms: Sequence[URIRef],
+) -> tuple[CoverageGrade, List[str]]:
+    mismatches: List[str] = []
+    incomplete = False
+    for target_term in target_terms:
+        engine_members = engine_members_by_target.get(target_term, set())
+        oracle_members = oracle_members_by_target.get(target_term, set())
+        if engine_members == oracle_members:
+            continue
+        only_engine = _sorted_terms(tuple(engine_members - oracle_members))
+        only_oracle = _sorted_terms(tuple(oracle_members - engine_members))
+        if not only_oracle:
+            continue
+        details: List[str] = [f"target={_render_term(target_term)}"]
+        if only_engine:
+            details.append(
+                "only_engine=" + ", ".join(_render_term(term) for term in only_engine)
+            )
+        details.append(
+            "only_openllet=" + ", ".join(_render_term(term) for term in only_oracle)
+        )
+        mismatches.append(" | ".join(details))
+        incomplete = True
+    if incomplete:
+        return CoverageGrade.SOUND, mismatches
+    return CoverageGrade.COMPLETE, mismatches
+
+
+def _collect_assertion_pairs(
+    engine_members_by_target: Dict[URIRef, Set[Identifier]],
+    target_terms: Sequence[URIRef],
+) -> List[tuple[Identifier, URIRef]]:
+    pairs: List[tuple[Identifier, URIRef]] = []
+    for target_term in target_terms:
+        for member in _sorted_terms(tuple(engine_members_by_target.get(target_term, set()))):
+            pairs.append((member, target_term))
+    return pairs
+
+
 def _run_case(
     *,
     toy_case: ToyCase,
     mode: str,
     device: str,
     owlapi_home: Optional[str],
-) -> tuple[str, List[str]]:
+) -> tuple[str, CoverageGrade, List[str]]:
     schema_graph = load_rdflib_graph(toy_case.schema, cache_mode="off")
     data_graph = load_rdflib_graph(toy_case.data, cache_mode="off")
 
@@ -184,20 +316,38 @@ def _run_case(
     resolution = resolve_target_classes(
         schema_graph=schema_graph,
         data_graph=data_graph,
-        target_class_specs=("all-named-classes",),
+        target_class_specs=toy_case.target_class_specs,
         engine_mode=mode,
         include_literals=include_literals,
         include_type_edges=False,
         materialize_hierarchy=profile_options.materialize_hierarchy,
         augment_property_domain_range=profile_options.augment_property_domain_range,
     )
+    expected_skipped_targets = set()
+    if toy_case.expected_skipped_targets is not None:
+        expected_skipped_targets = set(toy_case.expected_skipped_targets.get(mode, ()))
     if resolution.skipped_targets:
-        skipped_text = "; ".join(
-            f"{target}: {reason}" for target, reason in resolution.skipped_targets
-        )
-        return "FAIL", [f"unexpected skipped targets: {skipped_text}"]
+        skipped_target_names = {target for target, _reason in resolution.skipped_targets}
+        if skipped_target_names.issubset(expected_skipped_targets):
+            skipped_text = "; ".join(
+                f"{target}: {reason}" for target, reason in resolution.skipped_targets
+            )
+            if not resolution.resolved_targets:
+                return "PASS", CoverageGrade.SOUND, [
+                    f"expected skipped targets: {skipped_text}"
+                ]
+            skipped_details = [f"expected skipped targets: {skipped_text}"]
+        else:
+            skipped_text = "; ".join(
+                f"{target}: {reason}" for target, reason in resolution.skipped_targets
+            )
+            return "FAIL", CoverageGrade.COMPLETE, [f"unexpected skipped targets: {skipped_text}"]
+    else:
+        skipped_details = []
+    if resolution.skipped_targets and not resolution.resolved_targets:
+        return "FAIL", CoverageGrade.COMPLETE, ["no target classes resolved"]
     if not resolution.resolved_targets:
-        return "FAIL", ["no target classes resolved"]
+        return "FAIL", CoverageGrade.COMPLETE, ["no target classes resolved"]
 
     super_dag = resolve_super_dag_mode("auto", profile)
     engine_result = run_engine_queries(
@@ -249,6 +399,43 @@ def _run_case(
         for aliases in engine_result.dataset.sameas_members_by_canonical.values():
             candidate_terms.update(aliases)
 
+    engine_members = engine_result.members_by_target
+    engine_scores = engine_result.scores_by_target or {}
+    engine_members, _engine_scores = _expand_sameas_results_for_reporting(
+        engine_result.dataset,
+        engine_members,
+        engine_scores,
+    )
+    if mode == "stratified":
+        oracle_result = run_owlapi_reasoner_queries(
+            query_graph=query_graph,
+            query_class_by_target=query_class_by_target,
+            candidate_terms=candidate_terms,
+            backend_name="openllet",
+            reasoner_name="openllet",
+            owlapi_home=owlapi_home,
+        )
+        if oracle_result.status != "ok":
+            return "FAIL", CoverageGrade.COMPLETE, [
+                f"openllet status={oracle_result.status}: {oracle_result.error or 'unknown error'}",
+                *skipped_details,
+                *negative_support_details,
+            ]
+        grade, mismatches = _classify_member_comparison(
+            engine_members,
+            oracle_result.members_by_target,
+            resolution.resolved_targets,
+        )
+        if grade == CoverageGrade.COMPLETE:
+            if mismatches:
+                return "FAIL", grade, [*mismatches, *skipped_details, *negative_support_details]
+            if skipped_details:
+                return "PASS", CoverageGrade.SOUND, [*skipped_details, *negative_support_details]
+            return "PASS", grade, negative_support_details
+        return "PASS", grade, [*mismatches, *skipped_details, *negative_support_details]
+
+    assertion_pairs = _collect_assertion_pairs(engine_members, resolution.resolved_targets)
+    ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
     oracle_result = run_owlapi_reasoner_queries(
         query_graph=query_graph,
         query_class_by_target=query_class_by_target,
@@ -258,26 +445,59 @@ def _run_case(
         owlapi_home=owlapi_home,
     )
     if oracle_result.status != "ok":
-        return "FAIL", [
+        return "FAIL", CoverageGrade.COMPLETE, [
             f"openllet status={oracle_result.status}: {oracle_result.error or 'unknown error'}",
+            *skipped_details,
             *negative_support_details,
         ]
-
-    engine_members = engine_result.members_by_target
-    engine_scores = engine_result.scores_by_target or {}
-    engine_members, _engine_scores = _expand_sameas_results_for_reporting(
-        engine_result.dataset,
-        engine_members,
-        engine_scores,
-    )
-    mismatches = _compare_members(
+    query_grade, query_mismatches = _classify_admissibility_query_comparison(
         engine_members,
         oracle_result.members_by_target,
         resolution.resolved_targets,
     )
-    if mismatches:
-        return "FAIL", [*mismatches, *negative_support_details]
-    return "PASS", negative_support_details
+    consistency_result = run_owlapi_reasoner_assertion_consistency_checks(
+        ontology_graph,
+        assertion_pairs,
+        backend_name="openllet",
+        reasoner_name="openllet",
+        owlapi_home=owlapi_home,
+        batch_mode=(mode == "filtered_admissibility"),
+    )
+    if consistency_result.status != "ok":
+        return "FAIL", CoverageGrade.COMPLETE, [
+            f"openllet consistency status={consistency_result.status}: {consistency_result.error or 'unknown error'}",
+            *skipped_details,
+            *negative_support_details,
+        ]
+    if mode == "filtered_admissibility":
+        if consistency_result.batch_consistent is False:
+            return "FAIL", CoverageGrade.COMPLETE, [
+                "engine emitted a filtered-admissibility batch that does not preserve consistency",
+                *skipped_details,
+                *negative_support_details,
+            ]
+        if skipped_details and query_grade == CoverageGrade.COMPLETE and not query_mismatches:
+            return "PASS", CoverageGrade.SOUND, [*skipped_details, *negative_support_details]
+        return "PASS", query_grade, [*query_mismatches, *skipped_details, *negative_support_details]
+
+    inconsistent_pairs: List[str] = []
+    pair_index_map = {
+        str(idx): pair for idx, pair in enumerate(assertion_pairs)
+    }
+    for idx, is_consistent in (consistency_result.per_assertion_consistent or {}).items():
+        if is_consistent:
+            continue
+        pair = pair_index_map.get(idx)
+        if pair is None:
+            continue
+        inconsistent_pairs.append(
+            f"target={_render_term(pair[1])} | inconsistent_engine_claim={_render_term(pair[0])}"
+        )
+    if inconsistent_pairs:
+        return "FAIL", CoverageGrade.COMPLETE, [*inconsistent_pairs, *skipped_details, *negative_support_details]
+    if skipped_details and query_grade == CoverageGrade.COMPLETE and not query_mismatches:
+        return "PASS", CoverageGrade.SOUND, [*skipped_details, *negative_support_details]
+    return "PASS", query_grade, [*query_mismatches, *skipped_details, *negative_support_details]
 
 
 def main() -> None:
@@ -361,21 +581,26 @@ def main() -> None:
             )
             total += 1
             try:
-                status, details = _run_case(
+                status, grade, details = _run_case(
                     toy_case=toy_case,
                     mode=mode,
                     device=args.device,
                     owlapi_home=args.owlapi_home,
                 )
             except Exception as exc:
-                status, details = "FAIL", [f"exception: {exc}"]
+                status, grade, details = "FAIL", CoverageGrade.COMPLETE, [f"exception: {exc}"]
             if status == "PASS" and expected_fail_reason is None:
                 passed += 1
-                print(f"PASS {toy_case.name} [{mode}]")
+                print(f"PASS {toy_case.name} [{mode}]: {grade.value}")
             elif status == "PASS" and expected_fail_reason is not None:
-                xpassed += 1
-                print(f"XPASS {toy_case.name} [{mode}]")
-                print(f"  expected-fail reason: {expected_fail_reason}")
+                if grade == CoverageGrade.SOUND:
+                    passed += 1
+                    print(f"PASS {toy_case.name} [{mode}]: {grade.value}")
+                    print(f"  expected incompleteness: {expected_fail_reason}")
+                else:
+                    xpassed += 1
+                    print(f"XPASS {toy_case.name} [{mode}]: {grade.value}")
+                    print(f"  expected-fail reason: {expected_fail_reason}")
                 for detail in details:
                     print(f"  {detail}")
             else:

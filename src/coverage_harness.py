@@ -31,6 +31,7 @@ from .consistency_harness import (
 )
 from .ontology_parse import ConflictPolicy, compile_class_to_dag, compile_sufficient_condition_dag
 from .oracle_compare import (
+    AssertionEntailmentCheckResult,
     AssertionConsistencyCheckResult,
     DEFAULT_OWLAPI_HOME,
     _query_mode_compilation_kwargs,
@@ -42,8 +43,10 @@ from .oracle_compare import (
     resolve_oracle_query_mode,
     resolve_super_dag_mode,
     run_engine_queries,
+    run_owlapi_reasoner_assertion_entailment_checks,
     run_owlapi_reasoner_assertion_consistency_checks,
     run_owlapi_reasoner_queries,
+    validate_owlapi_reasoner_backend,
 )
 
 
@@ -79,6 +82,7 @@ class CoverageSummary:
     generated_cases: int
     attempts: int
     base_consistent_cases: int
+    base_consistency_error_cases: int
     oracle_completed_cases: int
     oracle_timeout_cases: int
     oracle_error_cases: int
@@ -223,6 +227,15 @@ def run_coverage_harness(
 ) -> CoverageSummary:
     engine_mode = engine_mode.strip().lower()
     normalized_profile = normalize_engine_profile_name(engine_profile)
+    ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
+        reasoner_name="openllet",
+        owlapi_home=owlapi_home,
+    )
+    if not ok:
+        raise RuntimeError(
+            "Openllet preflight failed before coverage harness execution: "
+            + error_text
+        )
     profile_options = apply_engine_profile(
         profile=normalized_profile,
         materialize_hierarchy=None,
@@ -244,6 +257,7 @@ def run_coverage_harness(
     oracle_completed_cases = 0
     oracle_timeout_cases = 0
     oracle_error_cases = 0
+    base_consistency_error_cases = 0
     total_engine_pairs = 0
     total_oracle_pairs = 0
     total_true_positives = 0
@@ -276,10 +290,8 @@ def run_coverage_harness(
         base_consistency_check_elapsed_ms += elapsed_ms
         if not consistent:
             if error:
-                raise RuntimeError(
-                    "owlready2 consistency check failed before coverage harness execution: "
-                    + error
-                )
+                base_consistency_error_cases += 1
+                continue
             continue
 
         generated_cases += 1
@@ -346,25 +358,73 @@ def run_coverage_harness(
         engine_elapsed_ms += (perf_counter() - engine_t0) * 1000.0
 
         ontology_graph = aggregate_rdflib_graphs((case.schema_graph, case.data_graph))
-        query_graph, query_class_by_target = build_oracle_query_graph(
-            ontology_graph,
-            case.target_classes,
-            mode=requested_query_mode,
-        )
         candidate_terms = _collect_candidate_terms(case.data_graph)
         oracle_t0 = perf_counter()
-        oracle_result = run_owlapi_reasoner_queries(
-            query_graph=query_graph,
-            query_class_by_target=query_class_by_target,
-            candidate_terms=candidate_terms,
-            backend_name="openllet",
-            reasoner_name="openllet",
-            owlapi_home=owlapi_home,
-            timeout_seconds=timeout_seconds,
-        )
-        oracle_elapsed_ms += (perf_counter() - oracle_t0) * 1000.0
-        if oracle_result.status != "ok":
-            if oracle_result.status == "timeout":
+        oracle_backend_name = "openllet"
+        oracle_result_members_by_target: Dict[URIRef, Set[Identifier]]
+        oracle_status = "ok"
+        oracle_error: Optional[str] = None
+        if engine_mode == "stratified":
+            assertion_pairs = sorted(
+                (
+                    (candidate_term, target_term)
+                    for target_term in case.target_classes
+                    for candidate_term in candidate_terms
+                    if isinstance(candidate_term, URIRef)
+                ),
+                key=lambda item: (str(item[1]), str(item[0])),
+            )
+            entailment_result = run_owlapi_reasoner_assertion_entailment_checks(
+                ontology_graph,
+                assertion_pairs,
+                backend_name="openllet",
+                reasoner_name="openllet",
+                owlapi_home=owlapi_home,
+                timeout_seconds=timeout_seconds,
+            )
+            oracle_backend_name = entailment_result.backend
+            oracle_elapsed_ms += entailment_result.elapsed_ms
+            if entailment_result.status != "ok" or entailment_result.per_assertion_entailed is None:
+                oracle_status = entailment_result.status
+                oracle_error = entailment_result.error
+            else:
+                oracle_result_members_by_target = {
+                    target_term: set() for target_term in case.target_classes
+                }
+                for idx, pair in enumerate(assertion_pairs):
+                    if entailment_result.per_assertion_entailed.get(str(idx), False):
+                        oracle_result_members_by_target[pair[1]].add(pair[0])
+        else:
+            query_graph, query_class_by_target = build_oracle_query_graph(
+                ontology_graph,
+                case.target_classes,
+                mode=requested_query_mode,
+            )
+            merged_oracle_members = {
+                target: set() for target in query_class_by_target
+            }
+            for target_term, query_class in query_class_by_target.items():
+                single_result = run_owlapi_reasoner_queries(
+                    query_graph=query_graph,
+                    query_class_by_target={target_term: query_class},
+                    candidate_terms=candidate_terms,
+                    backend_name="openllet",
+                    reasoner_name="openllet",
+                    owlapi_home=owlapi_home,
+                    timeout_seconds=timeout_seconds,
+                )
+                oracle_backend_name = single_result.backend
+                if single_result.status != "ok":
+                    oracle_status = single_result.status
+                    oracle_error = single_result.error
+                    break
+                merged_oracle_members[target_term].update(
+                    single_result.members_by_target.get(target_term, set())
+                )
+            oracle_elapsed_ms += (perf_counter() - oracle_t0) * 1000.0
+            oracle_result_members_by_target = merged_oracle_members
+        if oracle_status != "ok":
+            if oracle_status == "timeout":
                 oracle_timeout_cases += 1
             else:
                 oracle_error_cases += 1
@@ -372,9 +432,9 @@ def run_coverage_harness(
                 with open(os.path.join(case_dir, "oracle-error.json"), "w", encoding="utf-8") as handle:
                     json.dump(
                         {
-                            "backend": oracle_result.backend,
-                            "status": oracle_result.status,
-                            "error": oracle_result.error,
+                            "backend": oracle_backend_name,
+                            "status": oracle_status,
+                            "error": oracle_error,
                         },
                         handle,
                         indent=2,
@@ -390,7 +450,7 @@ def run_coverage_harness(
             allowed_members=candidate_terms,
         )
         oracle_pairs = _member_pairs_without_asserted(
-            oracle_result.members_by_target,
+            oracle_result_members_by_target,
             asserted_pairs,
             allowed_members=candidate_terms,
         )
@@ -580,6 +640,7 @@ def run_coverage_harness(
         generated_cases=generated_cases,
         attempts=attempts,
         base_consistent_cases=base_consistent_cases,
+        base_consistency_error_cases=base_consistency_error_cases,
         oracle_completed_cases=oracle_completed_cases,
         oracle_timeout_cases=oracle_timeout_cases,
         oracle_error_cases=oracle_error_cases,
@@ -629,6 +690,7 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
     lines.append(f"Requested cases: {summary.requested_cases}")
     lines.append(f"Generated base-consistent cases: {summary.generated_cases}")
     lines.append(f"Generation attempts: {summary.attempts}")
+    lines.append(f"Base consistency checker errors: {summary.base_consistency_error_cases}")
     lines.append(f"Oracle-completed cases: {summary.oracle_completed_cases}")
     lines.append(f"Oracle timeouts: {summary.oracle_timeout_cases}")
     lines.append(f"Oracle errors: {summary.oracle_error_cases}")
@@ -725,6 +787,7 @@ def _write_run_summary(summary: CoverageSummary) -> None:
         "generated_cases": summary.generated_cases,
         "attempts": summary.attempts,
         "base_consistent_cases": summary.base_consistent_cases,
+        "base_consistency_error_cases": summary.base_consistency_error_cases,
         "oracle_completed_cases": summary.oracle_completed_cases,
         "oracle_timeout_cases": summary.oracle_timeout_cases,
         "oracle_error_cases": summary.oracle_error_cases,

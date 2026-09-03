@@ -195,6 +195,7 @@ class HarnessSummary:
     generated_cases: int
     attempts: int
     base_consistent_cases: int
+    base_consistency_error_cases: int
     total_perfect_scores: int
     total_checked_assertions: int
     total_failures: int
@@ -367,6 +368,7 @@ def _write_run_summary(summary: HarnessSummary) -> None:
         "generated_cases": summary.generated_cases,
         "attempts": summary.attempts,
         "base_consistent_cases": summary.base_consistent_cases,
+        "base_consistency_error_cases": summary.base_consistency_error_cases,
         "total_perfect_scores": summary.total_perfect_scores,
         "total_checked_assertions": summary.total_checked_assertions,
         "total_failures": summary.total_failures,
@@ -1612,6 +1614,7 @@ def run_consistency_harness(
     attempts = 0
     seed = start_seed
     base_consistent_cases = 0
+    base_consistency_error_cases = 0
     total_perfect_scores = 0
     total_checked_assertions = 0
     total_failures = 0
@@ -1659,10 +1662,8 @@ def run_consistency_harness(
         base_consistency_check_elapsed_ms += elapsed_ms
         if not consistent:
             if error:
-                raise RuntimeError(
-                    "owlready2 consistency check failed before harness execution: "
-                    + error
-                )
+                base_consistency_error_cases += 1
+                continue
             continue
 
         generated_cases += 1
@@ -1758,6 +1759,7 @@ def run_consistency_harness(
         generated_cases=generated_cases,
         attempts=attempts,
         base_consistent_cases=base_consistent_cases,
+        base_consistency_error_cases=base_consistency_error_cases,
         total_perfect_scores=total_perfect_scores,
         total_checked_assertions=total_checked_assertions,
         total_failures=total_failures,
@@ -1854,6 +1856,7 @@ def format_harness_summary(summary: HarnessSummary) -> str:
     lines.append(f"Requested cases: {summary.requested_cases}")
     lines.append(f"Generated base-consistent cases: {summary.generated_cases}")
     lines.append(f"Generation attempts: {summary.attempts}")
+    lines.append(f"Base consistency checker errors: {summary.base_consistency_error_cases}")
     lines.append(f"Perfect scores found: {summary.total_perfect_scores}")
     lines.append(f"Assertions checked: {summary.total_checked_assertions}")
     lines.append(f"Consistency failures: {summary.total_failures}")

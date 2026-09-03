@@ -1,0 +1,147 @@
+=== Coverage Harness ===
+Engine mode: stratified
+Engine profile: gpu-dl
+Oracle backend: openllet
+Oracle timeout: 20.0 s
+Requested cases: 100
+Generated base-consistent cases: 23
+Generation attempts: 400
+Oracle-completed cases: 23
+Oracle timeouts: 0
+Oracle errors: 0
+Engine novel pairs: 361
+Oracle novel pairs: 427
+True positives: 359
+False positives: 2
+False negatives: 68
+Precision: 0.9945
+Recall: 0.8407
+False-positive rate over engine claims: 0.0055
+Saved cases: data\runs\coverage-harness\2026-08-05_00-55-32
+
+Stage timings:
+  - Random case generation: 1576.385 ms
+  - Base consistency filtering: 457392.766 ms
+  - Engine runs: 3536.060 ms
+  - Openllet runs: 60357.786 ms
+
+Coverage buckets by construct set:
+  - [atomic, exists, geq-cardinality, subclass, union] engine=2, oracle=0, tp=0, fp=2, fn=0, precision=0.000, recall=0.000
+      fp example: seed=25, node=<urn:dag-consistency:25#node0>, target=<urn:dag-consistency:25#TargetClass2>
+      fp example: seed=25, node=<urn:dag-consistency:25#node6>, target=<urn:dag-consistency:25#TargetClass2>
+  - [atomic, data-oneof, datatype, has-key, intersection, nominal, subclass, union] engine=2, oracle=8, tp=2, fp=0, fn=6, precision=1.000, recall=0.250
+      fn example: seed=267, node=<urn:dag-consistency:267#node1>, target=<urn:dag-consistency:267#TargetClass2>
+      fn example: seed=267, node=<urn:dag-consistency:267#node2>, target=<urn:dag-consistency:267#TargetClass2>
+      fn example: seed=267, node=<urn:dag-consistency:267#node3>, target=<urn:dag-consistency:267#TargetClass2>
+  - [atomic, data-oneof, datatype, exists, nominal, subclass, union] engine=4, oracle=9, tp=4, fp=0, fn=5, precision=1.000, recall=0.444
+      fn example: seed=267, node=<urn:dag-consistency:267#node1>, target=<urn:dag-consistency:267#TargetClass1>
+      fn example: seed=267, node=<urn:dag-consistency:267#node3>, target=<urn:dag-consistency:267#TargetClass1>
+      fn example: seed=267, node=<urn:dag-consistency:267#node4>, target=<urn:dag-consistency:267#TargetClass1>
+  - [atomic, subclass, union] engine=5, oracle=9, tp=5, fp=0, fn=4, precision=1.000, recall=0.556
+      fn example: seed=96, node=<urn:dag-consistency:96#node1>, target=<urn:dag-consistency:96#TargetClass2>
+      fn example: seed=342, node=<urn:dag-consistency:342#node0>, target=<urn:dag-consistency:342#TargetClass1>
+      fn example: seed=342, node=<urn:dag-consistency:342#node1>, target=<urn:dag-consistency:342#TargetClass1>
+  - [atomic, datatype, domain, exists, intersection, subclass, union] engine=4, oracle=8, tp=4, fp=0, fn=4, precision=1.000, recall=0.500
+      fn example: seed=7, node=<urn:dag-consistency:7#node2>, target=<urn:dag-consistency:7#TargetClass1>
+      fn example: seed=7, node=<urn:dag-consistency:7#node3>, target=<urn:dag-consistency:7#TargetClass1>
+      fn example: seed=7, node=<urn:dag-consistency:7#node5>, target=<urn:dag-consistency:7#TargetClass1>
+  - [atomic, exists, subclass, union] engine=3, oracle=7, tp=3, fp=0, fn=4, precision=1.000, recall=0.429
+      fn example: seed=316, node=<urn:dag-consistency:316#node0>, target=<urn:dag-consistency:316#TargetClass1>
+      fn example: seed=316, node=<urn:dag-consistency:316#node1>, target=<urn:dag-consistency:316#TargetClass1>
+      fn example: seed=316, node=<urn:dag-consistency:316#node4>, target=<urn:dag-consistency:316#TargetClass1>
+  - [atomic, forall, intersection, subclass, union] engine=2, oracle=6, tp=2, fp=0, fn=4, precision=1.000, recall=0.333
+      fn example: seed=342, node=<urn:dag-consistency:342#node4>, target=<urn:dag-consistency:342#TargetClass3>
+      fn example: seed=342, node=<urn:dag-consistency:342#node5>, target=<urn:dag-consistency:342#TargetClass3>
+      fn example: seed=342, node=<urn:dag-consistency:342#node6>, target=<urn:dag-consistency:342#TargetClass3>
+  - [atomic, exists, intersection, range, subclass, union] engine=23, oracle=26, tp=23, fp=0, fn=3, precision=1.000, recall=0.885
+      fn example: seed=125, node=<urn:dag-consistency:125#node1>, target=<urn:dag-consistency:125#TargetClass2>
+      fn example: seed=125, node=<urn:dag-consistency:125#node5>, target=<urn:dag-consistency:125#TargetClass2>
+      fn example: seed=125, node=<urn:dag-consistency:125#node7>, target=<urn:dag-consistency:125#TargetClass2>
+  - [atomic, domain, exists, has-key, has-self, nominal, reflexive, subclass, union] engine=5, oracle=8, tp=5, fp=0, fn=3, precision=1.000, recall=0.625
+      fn example: seed=267, node=<urn:dag-consistency:267#node1>, target=<urn:dag-consistency:267#TargetClass3>
+      fn example: seed=267, node=<urn:dag-consistency:267#node3>, target=<urn:dag-consistency:267#TargetClass3>
+      fn example: seed=267, node=<urn:dag-consistency:267#node4>, target=<urn:dag-consistency:267#TargetClass3>
+  - [atomic, exists, has-self, intersection, range, subclass, union] engine=5, oracle=8, tp=5, fp=0, fn=3, precision=1.000, recall=0.625
+      fn example: seed=235, node=<urn:dag-consistency:235#node2>, target=<urn:dag-consistency:235#TargetClass3>
+      fn example: seed=235, node=<urn:dag-consistency:235#node4>, target=<urn:dag-consistency:235#TargetClass3>
+      fn example: seed=235, node=<urn:dag-consistency:235#node6>, target=<urn:dag-consistency:235#TargetClass3>
+  - [atomic, has-key, nominal, subclass, union] engine=1, oracle=4, tp=1, fp=0, fn=3, precision=1.000, recall=0.250
+      fn example: seed=115, node=<urn:dag-consistency:115#node1>, target=<urn:dag-consistency:115#TargetClass2>
+      fn example: seed=115, node=<urn:dag-consistency:115#node3>, target=<urn:dag-consistency:115#TargetClass2>
+      fn example: seed=115, node=<urn:dag-consistency:115#node4>, target=<urn:dag-consistency:115#TargetClass2>
+  - [atomic, has-key, nominal, union] engine=1, oracle=4, tp=1, fp=0, fn=3, precision=1.000, recall=0.250
+      fn example: seed=210, node=<urn:dag-consistency:210#node3>, target=<urn:dag-consistency:210#TargetClass3>
+      fn example: seed=210, node=<urn:dag-consistency:210#node5>, target=<urn:dag-consistency:210#TargetClass3>
+      fn example: seed=210, node=<urn:dag-consistency:210#node7>, target=<urn:dag-consistency:210#TargetClass3>
+  - [atomic, data-oneof, datatype, domain, exists, intersection, subclass, union] engine=22, oracle=24, tp=22, fp=0, fn=2, precision=1.000, recall=0.917
+      fn example: seed=125, node=<urn:dag-consistency:125#node5>, target=<urn:dag-consistency:125#TargetClass1>
+      fn example: seed=125, node=<urn:dag-consistency:125#node6>, target=<urn:dag-consistency:125#TargetClass1>
+  - [atomic, domain, exists, intersection, subclass, union] engine=11, oracle=13, tp=11, fp=0, fn=2, precision=1.000, recall=0.846
+      fn example: seed=281, node=<urn:dag-consistency:281#node0>, target=<urn:dag-consistency:281#TargetClass3>
+      fn example: seed=281, node=<urn:dag-consistency:281#node7>, target=<urn:dag-consistency:281#TargetClass3>
+  - [atomic, data-oneof, datatype, exists, intersection, range, subclass, union] engine=6, oracle=8, tp=6, fp=0, fn=2, precision=1.000, recall=0.750
+      fn example: seed=316, node=<urn:dag-consistency:316#node6>, target=<urn:dag-consistency:316#TargetClass0>
+      fn example: seed=316, node=<urn:dag-consistency:316#node7>, target=<urn:dag-consistency:316#TargetClass0>
+  - [atomic, exists, has-key, nominal, range, union] engine=6, oracle=8, tp=6, fp=0, fn=2, precision=1.000, recall=0.750
+      fn example: seed=7, node=<urn:dag-consistency:7#node3>, target=<urn:dag-consistency:7#TargetClass2>
+      fn example: seed=7, node=<urn:dag-consistency:7#node4>, target=<urn:dag-consistency:7#TargetClass2>
+  - [atomic, exists, geq-cardinality, has-value, nominal, range, subclass, union] engine=5, oracle=7, tp=5, fp=0, fn=2, precision=1.000, recall=0.714
+      fn example: seed=115, node=<urn:dag-consistency:115#node2>, target=<urn:dag-consistency:115#TargetClass0>
+      fn example: seed=115, node=<urn:dag-consistency:115#node7>, target=<urn:dag-consistency:115#TargetClass0>
+  - [atomic, datatype, exists, has-value, subclass, union] engine=4, oracle=6, tp=4, fp=0, fn=2, precision=1.000, recall=0.667
+      fn example: seed=191, node=<urn:dag-consistency:191#node0>, target=<urn:dag-consistency:191#TargetClass2>
+      fn example: seed=191, node=<urn:dag-consistency:191#node5>, target=<urn:dag-consistency:191#TargetClass2>
+  - [atomic, disjoint, exists, intersection, nominal, range, subclass, union] engine=4, oracle=6, tp=4, fp=0, fn=2, precision=1.000, recall=0.667
+      fn example: seed=191, node=<urn:dag-consistency:191#node0>, target=<urn:dag-consistency:191#TargetClass1>
+      fn example: seed=191, node=<urn:dag-consistency:191#node5>, target=<urn:dag-consistency:191#TargetClass1>
+  - [atomic, has-self, has-value, intersection, negative-object-property, nominal, reflexive, subclass, union] engine=1, oracle=3, tp=1, fp=0, fn=2, precision=1.000, recall=0.333
+      fn example: seed=207, node=<urn:dag-consistency:207#node1>, target=<urn:dag-consistency:207#TargetClass1>
+      fn example: seed=207, node=<urn:dag-consistency:207#node5>, target=<urn:dag-consistency:207#TargetClass1>
+  - [atomic, datatype, exists, intersection, range, subclass, union] engine=16, oracle=17, tp=16, fp=0, fn=1, precision=1.000, recall=0.941
+      fn example: seed=281, node=<urn:dag-consistency:281#node5>, target=<urn:dag-consistency:281#TargetClass1>
+  - [atomic, data-oneof, datatype, domain, exists, geq-cardinality, subclass, union] engine=7, oracle=8, tp=7, fp=0, fn=1, precision=1.000, recall=0.875
+      fn example: seed=378, node=<urn:dag-consistency:378#node4>, target=<urn:dag-consistency:378#TargetClass1>
+  - [atomic, data-oneof, datatype, exists, has-self, range, subclass, union] engine=7, oracle=8, tp=7, fp=0, fn=1, precision=1.000, recall=0.875
+      fn example: seed=140, node=<urn:dag-consistency:140#node7>, target=<urn:dag-consistency:140#TargetClass0>
+  - [atomic, exists, has-value, nominal, range, subclass, union] engine=7, oracle=8, tp=7, fp=0, fn=1, precision=1.000, recall=0.875
+      fn example: seed=208, node=<urn:dag-consistency:208#node1>, target=<urn:dag-consistency:208#TargetClass2>
+  - [atomic, data-oneof, datatype, exists, has-value, range, subclass, union] engine=6, oracle=7, tp=6, fp=0, fn=1, precision=1.000, recall=0.857
+      fn example: seed=210, node=<urn:dag-consistency:210#node7>, target=<urn:dag-consistency:210#TargetClass0>
+  - [atomic, datatype, domain, exists, subclass, union] engine=6, oracle=7, tp=6, fp=0, fn=1, precision=1.000, recall=0.857
+      fn example: seed=115, node=<urn:dag-consistency:115#node2>, target=<urn:dag-consistency:115#TargetClass1>
+  - [atomic, datatype, forall, has-key, nominal, subclass, union] engine=1, oracle=2, tp=1, fp=0, fn=1, precision=1.000, recall=0.500
+      fn example: seed=207, node=<urn:dag-consistency:207#node1>, target=<urn:dag-consistency:207#TargetClass0>
+  - [atomic, datatype, geq-cardinality, has-key, intersection, nominal, subclass, union] engine=1, oracle=2, tp=1, fp=0, fn=1, precision=1.000, recall=0.500
+      fn example: seed=140, node=<urn:dag-consistency:140#node7>, target=<urn:dag-consistency:140#TargetClass1>
+  - [atomic, exists, intersection, nominal, subclass, union] engine=1, oracle=2, tp=1, fp=0, fn=1, precision=1.000, recall=0.500
+      fn example: seed=207, node=<urn:dag-consistency:207#node5>, target=<urn:dag-consistency:207#TargetClass2>
+  - [atomic, has-key, has-self, nominal, reflexive, subclass, union] engine=1, oracle=2, tp=1, fp=0, fn=1, precision=1.000, recall=0.500
+      fn example: seed=96, node=<urn:dag-consistency:96#node1>, target=<urn:dag-consistency:96#TargetClass3>
+  - [atomic, data-oneof, datatype, domain, exists, nominal, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, domain, exists, geq-cardinality, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, domain, exists, has-value, intersection, nominal, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, domain, exists, intersection, nominal, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, exists, has-key, has-value, intersection, nominal, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, exists, has-self, intersection, reflexive, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, exists, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, geq-cardinality, has-self, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, forall, has-self, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, forall, intersection, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, geq-cardinality, intersection, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, has-key, has-self, intersection, nominal, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, has-self, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, exists, has-self, intersection, range, reflexive, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, data-oneof, datatype, domain, exists, intersection, range, subclass, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, exists, has-value, intersection, nominal, range, subclass, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, has-key, nominal, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, has-self, intersection, subclass, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, intersection, nominal, range, subclass, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, intersection, range, subclass, union] engine=7, oracle=7, tp=7, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, data-oneof, datatype, exists, range, subclass, union] engine=6, oracle=6, tp=6, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, geq-cardinality, intersection, nominal, subclass, union] engine=6, oracle=6, tp=6, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, domain, exists, subclass, union] engine=6, oracle=6, tp=6, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, intersection, subclass, union] engine=6, oracle=6, tp=6, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, exists, has-value, intersection, range, subclass, union] engine=5, oracle=5, tp=5, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, datatype, has-value, subclass, union] engine=4, oracle=4, tp=4, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, has-self, has-value, nominal, reflexive, subclass, union] engine=4, oracle=4, tp=4, fp=0, fn=0, precision=1.000, recall=1.000
+  - [atomic, has-self, intersection, subclass, union] engine=1, oracle=1, tp=1, fp=0, fn=0, precision=1.000, recall=1.000

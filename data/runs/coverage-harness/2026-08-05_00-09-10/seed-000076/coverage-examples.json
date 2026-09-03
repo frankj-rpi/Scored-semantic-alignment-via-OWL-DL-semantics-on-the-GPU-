@@ -1,0 +1,124 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node0>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node1>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node2>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node3>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node4>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node6>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "has-self",
+        "has-value",
+        "intersection",
+        "nominal",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:76#node7>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass1"
+    }
+  ],
+  "false_positives": []
+}

@@ -1,0 +1,89 @@
+{
+  "false_negatives": [],
+  "false_positives": [
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node0>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node1>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node2>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node3>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node4>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node5>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "negation"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:46#node7>",
+      "profile": "gpu-dl",
+      "seed": 46,
+      "target_class": "urn:dag-consistency:46#TargetClass2"
+    }
+  ]
+}

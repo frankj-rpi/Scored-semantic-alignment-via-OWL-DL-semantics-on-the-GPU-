@@ -1,0 +1,36 @@
+=== Coverage Harness ===
+Engine mode: stratified
+Engine profile: gpu-dl
+Oracle backend: openllet
+Oracle timeout: 20.0 s
+Requested cases: 5
+Generated base-consistent cases: 1
+Generation attempts: 20
+Oracle-completed cases: 1
+Oracle timeouts: 0
+Oracle errors: 0
+Engine novel pairs: 18
+Oracle novel pairs: 24
+True positives: 18
+False positives: 0
+False negatives: 6
+Precision: 1.0000
+Recall: 0.7500
+False-positive rate over engine claims: 0.0000
+Saved cases: data\runs\coverage-harness\2026-08-05_00-46-25
+
+Stage timings:
+  - Random case generation: 78.010 ms
+  - Base consistency filtering: 21730.187 ms
+  - Engine runs: 37.931 ms
+  - Openllet runs: 2201.789 ms
+
+Coverage buckets by construct set:
+  - [atomic, datatype, domain, exists, intersection, subclass, union] engine=4, oracle=8, tp=4, fp=0, fn=4, precision=1.000, recall=0.500
+      fn example: seed=7, node=<urn:dag-consistency:7#node2>, target=<urn:dag-consistency:7#TargetClass1>
+      fn example: seed=7, node=<urn:dag-consistency:7#node3>, target=<urn:dag-consistency:7#TargetClass1>
+      fn example: seed=7, node=<urn:dag-consistency:7#node5>, target=<urn:dag-consistency:7#TargetClass1>
+  - [atomic, exists, has-key, nominal, range, union] engine=6, oracle=8, tp=6, fp=0, fn=2, precision=1.000, recall=0.750
+      fn example: seed=7, node=<urn:dag-consistency:7#node3>, target=<urn:dag-consistency:7#TargetClass2>
+      fn example: seed=7, node=<urn:dag-consistency:7#node4>, target=<urn:dag-consistency:7#TargetClass2>
+  - [atomic, datatype, exists, has-key, has-value, intersection, nominal, range, subclass, union] engine=8, oracle=8, tp=8, fp=0, fn=0, precision=1.000, recall=1.000

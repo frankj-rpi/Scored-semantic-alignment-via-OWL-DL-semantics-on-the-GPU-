@@ -211,12 +211,12 @@ def eval_dag_score_matrix(
                 scores[:, node_idx] = 1.0
 
             elif cnode.ctype == ConstraintType.ATOMIC_CLASS:
-                class_idx = cnode.class_idx
-                if use_identity_sim:
-                    scores[:, node_idx] = node_types[:, class_idx]
-                else:
-                    col = sim_class[:, class_idx]
-                    scores[:, node_idx] = node_types @ col
+              class_idx = cnode.class_idx
+              if use_identity_sim:
+                scores[:, node_idx] = node_types[:, class_idx]
+              else:
+                col = sim_class[:, class_idx]
+                scores[:, node_idx] = (node_types * col.unsqueeze(0)).amax(dim=1)
 
             elif cnode.ctype == ConstraintType.NOMINAL:
                 if cnode.node_idx is None:

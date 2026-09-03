@@ -11,10 +11,12 @@ import java.util.Map;
 import java.util.Set;
 
 import org.semanticweb.elk.owlapi.ElkReasonerFactory;
-import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.model.ClassExpressionType;
 import org.semanticweb.owlapi.model.OWLClassAssertionAxiom;
+import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLClass;
+import org.semanticweb.owlapi.model.OWLClassExpression;
 import org.semanticweb.owlapi.model.OWLDataFactory;
 import org.semanticweb.owlapi.model.OWLNamedIndividual;
 import org.semanticweb.owlapi.model.OWLAxiom;
@@ -57,6 +59,35 @@ public final class OwlapiOracleRunner {
         }
     }
 
+    private static boolean containsNominal(OWLClassExpression expression) {
+        for (OWLClassExpression nested : expression.getNestedClassExpressions()) {
+            ClassExpressionType type = nested.getClassExpressionType();
+            if (type == ClassExpressionType.OBJECT_ONE_OF) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean requiresAssertionEntailmentFallback(
+        OWLOntology ontology,
+        OWLClass queryClass
+    ) {
+        for (var axiom : ontology.getEquivalentClassesAxioms(queryClass)) {
+            for (OWLClassExpression expression : axiom.getClassExpressionsMinus(queryClass)) {
+                if (containsNominal(expression)) {
+                    return true;
+                }
+            }
+        }
+        for (var axiom : ontology.getSubClassAxiomsForSubClass(queryClass)) {
+            if (containsNominal(axiom.getSuperClass())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "--probe".equals(args[0])) {
             OWLOntologyManager manager = OWLManager.createOWLOntologyManager();
@@ -71,6 +102,11 @@ public final class OwlapiOracleRunner {
             return;
         }
 
+        if (args.length == 4 && "--check-entailments".equals(args[0])) {
+            runEntailmentChecks(args[1], Path.of(args[2]), Path.of(args[3]));
+            return;
+        }
+
         if (args.length == 4 && "--check-assertion-batch".equals(args[0])) {
             runConsistencyChecks(args[1], Path.of(args[2]), Path.of(args[3]), true);
             return;
@@ -80,6 +116,7 @@ public final class OwlapiOracleRunner {
             System.err.println(
                 "Usage: OwlapiOracleRunner <reasoner> <ontology.owl> <targets.tsv> <candidates.txt>\n"
                 + "   or: OwlapiOracleRunner --check-assertions <reasoner> <ontology.owl> <checks.tsv>\n"
+                + "   or: OwlapiOracleRunner --check-entailments <reasoner> <ontology.owl> <checks.tsv>\n"
                 + "   or: OwlapiOracleRunner --check-assertion-batch <reasoner> <ontology.owl> <checks.tsv>"
             );
             System.exit(2);
@@ -127,10 +164,22 @@ public final class OwlapiOracleRunner {
         long precomputeElapsedMillis = Math.round((System.nanoTime() - startNanos) / 1_000_000.0);
 
         long queryStartNanos = System.nanoTime();
+        OWLDataFactory dataFactory = manager.getOWLDataFactory();
         for (Map.Entry<String, String> entry : targetToQueryClass.entrySet()) {
             String targetIri = entry.getKey();
             String queryClassIri = entry.getValue();
-            OWLClass queryClass = manager.getOWLDataFactory().getOWLClass(IRI.create(queryClassIri));
+            OWLClass queryClass = dataFactory.getOWLClass(IRI.create(queryClassIri));
+            boolean useEntailmentFallback = requiresAssertionEntailmentFallback(ontology, queryClass);
+            if (useEntailmentFallback) {
+                for (String candidateIri : candidates) {
+                    OWLNamedIndividual individual = dataFactory.getOWLNamedIndividual(IRI.create(candidateIri));
+                    OWLClassAssertionAxiom assertion = dataFactory.getOWLClassAssertionAxiom(queryClass, individual);
+                    if (reasoner.isEntailed(assertion)) {
+                        System.out.println("MEMBER\t" + targetIri + "\t" + candidateIri);
+                    }
+                }
+                continue;
+            }
             for (OWLNamedIndividual individual : reasoner.getInstances(queryClass, false).getFlattened()) {
                 String iri = individual.getIRI().toString();
                 if (candidates.contains(iri)) {
@@ -233,5 +282,38 @@ public final class OwlapiOracleRunner {
         System.out.println("ELAPSED_MS\t" + (setupElapsedMillis + checkElapsedMillis));
         System.out.println("SETUP_MS\t" + setupElapsedMillis);
         System.out.println("POSTPROCESS_MS\t" + checkElapsedMillis);
+    }
+
+    private static void runEntailmentChecks(
+        String reasonerName,
+        Path ontologyPath,
+        Path checksPath
+    ) throws Exception {
+        long setupStartNanos = System.nanoTime();
+        OWLOntologyManager manager = OWLManager.createOWLOntologyManager();
+        OWLOntology ontology = manager.loadOntologyFromOntologyDocument(new File(ontologyPath.toString()));
+        OWLDataFactory dataFactory = manager.getOWLDataFactory();
+        List<AssertionCheck> checks = loadAssertionChecks(checksPath);
+        OWLReasonerFactory factory = createFactory(reasonerName);
+        OWLReasoner reasoner = factory.createReasoner(ontology);
+        long setupElapsedMillis = Math.round((System.nanoTime() - setupStartNanos) / 1_000_000.0);
+
+        long entailmentStartNanos = System.nanoTime();
+        try {
+            reasoner.precomputeInferences(InferenceType.CLASS_HIERARCHY, InferenceType.CLASS_ASSERTIONS);
+            for (AssertionCheck check : checks) {
+                OWLClassAssertionAxiom assertion = buildClassAssertion(dataFactory, check);
+                boolean entailed = reasoner.isEntailed(assertion);
+                System.out.println(
+                    "ENTAILMENT\t" + check.id + "\t" + (entailed ? "ENTAILED" : "NOT_ENTAILED")
+                );
+            }
+        } finally {
+            reasoner.dispose();
+        }
+        long entailmentElapsedMillis = Math.round((System.nanoTime() - entailmentStartNanos) / 1_000_000.0);
+        System.out.println("ELAPSED_MS\t" + (setupElapsedMillis + entailmentElapsedMillis));
+        System.out.println("SETUP_MS\t" + setupElapsedMillis);
+        System.out.println("POSTPROCESS_MS\t" + entailmentElapsedMillis);
     }
 }

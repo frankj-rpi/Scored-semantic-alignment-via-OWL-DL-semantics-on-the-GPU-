@@ -1,0 +1,91 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node6>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node7>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node0>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node1>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node4>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:316#node5>",
+      "profile": "gpu-dl",
+      "seed": 316,
+      "target_class": "urn:dag-consistency:316#TargetClass1"
+    }
+  ],
+  "false_positives": []
+}

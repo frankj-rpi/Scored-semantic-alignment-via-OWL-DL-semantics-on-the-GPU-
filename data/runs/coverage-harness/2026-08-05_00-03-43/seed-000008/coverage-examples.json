@@ -1,0 +1,39 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "has-key",
+        "nominal"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:8#node5>",
+      "profile": "gpu-dl",
+      "seed": 8,
+      "target_class": "urn:dag-consistency:8#TargetClass0"
+    },
+    {
+      "constructs": [
+        "has-self",
+        "reflexive",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:8#node5>",
+      "profile": "gpu-dl",
+      "seed": 8,
+      "target_class": "urn:dag-consistency:8#TargetClass1"
+    },
+    {
+      "constructs": [
+        "has-self",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:8#node5>",
+      "profile": "gpu-dl",
+      "seed": 8,
+      "target_class": "urn:dag-consistency:8#TargetClass2"
+    }
+  ],
+  "false_positives": []
+}

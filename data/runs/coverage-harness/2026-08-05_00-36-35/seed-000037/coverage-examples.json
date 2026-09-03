@@ -1,0 +1,32 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "disjoint",
+        "intersection",
+        "negation",
+        "subclass"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:37#node6>",
+      "profile": "gpu-dl",
+      "seed": 37,
+      "target_class": "urn:dag-consistency:37#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "filtered_admissibility",
+      "node_term": "<urn:dag-consistency:37#node6>",
+      "profile": "gpu-dl",
+      "seed": 37,
+      "target_class": "urn:dag-consistency:37#TargetClass1"
+    }
+  ],
+  "false_positives": []
+}

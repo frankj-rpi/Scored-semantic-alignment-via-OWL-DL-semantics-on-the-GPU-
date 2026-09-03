@@ -1,0 +1,241 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node1>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node3>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node4>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node5>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "exists",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node6>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node1>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node2>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node3>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node4>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node5>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "data-oneof",
+        "datatype",
+        "has-key",
+        "intersection",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node6>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "domain",
+        "exists",
+        "has-key",
+        "has-self",
+        "nominal",
+        "reflexive",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node1>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "domain",
+        "exists",
+        "has-key",
+        "has-self",
+        "nominal",
+        "reflexive",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node3>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "domain",
+        "exists",
+        "has-key",
+        "has-self",
+        "nominal",
+        "reflexive",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:267#node4>",
+      "profile": "gpu-dl",
+      "seed": 267,
+      "target_class": "urn:dag-consistency:267#TargetClass3"
+    }
+  ],
+  "false_positives": []
+}

@@ -1,0 +1,53 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-self",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:235#node2>",
+      "profile": "gpu-dl",
+      "seed": 235,
+      "target_class": "urn:dag-consistency:235#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-self",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:235#node4>",
+      "profile": "gpu-dl",
+      "seed": 235,
+      "target_class": "urn:dag-consistency:235#TargetClass3"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-self",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:235#node6>",
+      "profile": "gpu-dl",
+      "seed": 235,
+      "target_class": "urn:dag-consistency:235#TargetClass3"
+    }
+  ],
+  "false_positives": []
+}

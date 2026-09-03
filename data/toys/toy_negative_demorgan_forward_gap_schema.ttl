@@ -1,0 +1,18 @@
+@prefix ex: <http://example.org/negdemorgan-gap#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:A a owl:Class .
+ex:B a owl:Class .
+ex:NotA a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:A ] .
+ex:NotB a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:B ] .
+ex:X a owl:Class ;
+    owl:equivalentClass [
+        owl:unionOf ( ex:A ex:B )
+    ] .
+ex:NotX a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:X ] ;
+    rdfs:subClassOf ex:Certified .
+ex:Certified a owl:Class .

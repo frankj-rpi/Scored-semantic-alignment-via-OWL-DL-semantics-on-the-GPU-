@@ -1,0 +1,532 @@
+{
+  "attempts": 80,
+  "base_consistent_cases": 6,
+  "buckets": {
+    "atomic, data-oneof, datatype, exists, intersection, nominal, range, subclass, union": {
+      "aux_query_recall": 0.8571428571428571,
+      "consistency_precision": 1.0,
+      "engine_pairs": 6,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "atomic",
+            "data-oneof",
+            "datatype",
+            "exists",
+            "intersection",
+            "nominal",
+            "range",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:64#node7>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass2"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 7,
+      "query_true_positives": 6,
+      "true_positives": 6
+    },
+    "atomic, datatype, domain, exists, intersection, subclass, union": {
+      "aux_query_recall": 0.875,
+      "consistency_precision": 1.0,
+      "engine_pairs": 7,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "atomic",
+            "datatype",
+            "domain",
+            "exists",
+            "intersection",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:64#node7>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass0"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 8,
+      "query_true_positives": 7,
+      "true_positives": 7
+    },
+    "atomic, datatype, exists, has-value, intersection, nominal, range, subclass, union": {
+      "aux_query_recall": 0.7777777777777778,
+      "consistency_precision": 1.0,
+      "engine_pairs": 14,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "atomic",
+            "datatype",
+            "exists",
+            "has-value",
+            "intersection",
+            "nominal",
+            "range",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:64#node1>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass1"
+        },
+        {
+          "constructs": [
+            "atomic",
+            "datatype",
+            "exists",
+            "has-value",
+            "intersection",
+            "nominal",
+            "range",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:64#node2>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass1"
+        },
+        {
+          "constructs": [
+            "atomic",
+            "datatype",
+            "exists",
+            "has-value",
+            "intersection",
+            "nominal",
+            "range",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:64#node6>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass1"
+        }
+      ],
+      "false_negatives": 4,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 18,
+      "query_true_positives": 14,
+      "true_positives": 14
+    },
+    "atomic, datatype, exists, intersection, subclass": {
+      "aux_query_recall": 0.0,
+      "consistency_precision": 0.0,
+      "engine_pairs": 0,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 0,
+      "query_true_positives": 0,
+      "true_positives": 0
+    },
+    "atomic, disjoint, negation": {
+      "aux_query_recall": 0.0,
+      "consistency_precision": 1.0,
+      "engine_pairs": 7,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 0,
+      "query_true_positives": 0,
+      "true_positives": 7
+    },
+    "atomic, domain, exists, has-self, has-value, intersection, nominal, subclass, union": {
+      "aux_query_recall": 1.0,
+      "consistency_precision": 1.0,
+      "engine_pairs": 8,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 8,
+      "query_true_positives": 8,
+      "true_positives": 8
+    },
+    "atomic, exists, has-self, intersection, range, subclass, union": {
+      "aux_query_recall": 0.8571428571428571,
+      "consistency_precision": 1.0,
+      "engine_pairs": 6,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "atomic",
+            "exists",
+            "has-self",
+            "intersection",
+            "range",
+            "subclass",
+            "union"
+          ],
+          "node_term": "<urn:dag-consistency:52#node4>",
+          "seed": 52,
+          "target_class": "urn:dag-consistency:52#TargetClass3"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 7,
+      "query_true_positives": 6,
+      "true_positives": 6
+    },
+    "atomic, has-self, intersection, reflexive, subclass": {
+      "aux_query_recall": 0.0,
+      "consistency_precision": 0.0,
+      "engine_pairs": 0,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 0,
+      "query_true_positives": 0,
+      "true_positives": 0
+    },
+    "data-oneof, datatype, exists, has-key, intersection, nominal, subclass": {
+      "aux_query_recall": 0.0,
+      "consistency_precision": 0.0,
+      "engine_pairs": 0,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "data-oneof",
+            "datatype",
+            "exists",
+            "has-key",
+            "intersection",
+            "nominal",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:64#node0>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass3"
+        },
+        {
+          "constructs": [
+            "data-oneof",
+            "datatype",
+            "exists",
+            "has-key",
+            "intersection",
+            "nominal",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:64#node1>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass3"
+        },
+        {
+          "constructs": [
+            "data-oneof",
+            "datatype",
+            "exists",
+            "has-key",
+            "intersection",
+            "nominal",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:64#node2>",
+          "seed": 64,
+          "target_class": "urn:dag-consistency:64#TargetClass3"
+        }
+      ],
+      "false_negatives": 7,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 7,
+      "query_true_positives": 0,
+      "true_positives": 0
+    },
+    "data-oneof, datatype, exists, intersection, nominal, subclass": {
+      "aux_query_recall": 1.0,
+      "consistency_precision": 1.0,
+      "engine_pairs": 1,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 1,
+      "query_true_positives": 1,
+      "true_positives": 1
+    },
+    "datatype, exists, has-self, has-value, intersection, nominal, reflexive, subclass": {
+      "aux_query_recall": 0.125,
+      "consistency_precision": 1.0,
+      "engine_pairs": 1,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "datatype",
+            "exists",
+            "has-self",
+            "has-value",
+            "intersection",
+            "nominal",
+            "reflexive",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:76#node0>",
+          "seed": 76,
+          "target_class": "urn:dag-consistency:76#TargetClass1"
+        },
+        {
+          "constructs": [
+            "datatype",
+            "exists",
+            "has-self",
+            "has-value",
+            "intersection",
+            "nominal",
+            "reflexive",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:76#node1>",
+          "seed": 76,
+          "target_class": "urn:dag-consistency:76#TargetClass1"
+        },
+        {
+          "constructs": [
+            "datatype",
+            "exists",
+            "has-self",
+            "has-value",
+            "intersection",
+            "nominal",
+            "reflexive",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:76#node2>",
+          "seed": 76,
+          "target_class": "urn:dag-consistency:76#TargetClass1"
+        }
+      ],
+      "false_negatives": 7,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 8,
+      "query_true_positives": 1,
+      "true_positives": 1
+    },
+    "datatype, exists, has-value, intersection, nominal, subclass, union": {
+      "aux_query_recall": 0.0,
+      "consistency_precision": 0.0,
+      "engine_pairs": 0,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 0,
+      "query_true_positives": 0,
+      "true_positives": 0
+    },
+    "datatype, exists, subclass": {
+      "aux_query_recall": 0.8333333333333334,
+      "consistency_precision": 1.0,
+      "engine_pairs": 5,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "datatype",
+            "exists",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:52#node4>",
+          "seed": 52,
+          "target_class": "urn:dag-consistency:52#TargetClass2"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 6,
+      "query_true_positives": 5,
+      "true_positives": 5
+    },
+    "exists, has-self, subclass, union": {
+      "aux_query_recall": 1.0,
+      "consistency_precision": 1.0,
+      "engine_pairs": 6,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 6,
+      "query_true_positives": 6,
+      "true_positives": 6
+    },
+    "exists, has-value, negative-object-property, nominal, subclass": {
+      "aux_query_recall": 1.0,
+      "consistency_precision": 1.0,
+      "engine_pairs": 4,
+      "false_negative_examples": [],
+      "false_negatives": 0,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 4,
+      "query_true_positives": 4,
+      "true_positives": 4
+    },
+    "has-key, nominal": {
+      "aux_query_recall": 0.5,
+      "consistency_precision": 1.0,
+      "engine_pairs": 2,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "has-key",
+            "nominal"
+          ],
+          "node_term": "<urn:dag-consistency:8#node5>",
+          "seed": 8,
+          "target_class": "urn:dag-consistency:8#TargetClass0"
+        },
+        {
+          "constructs": [
+            "has-key",
+            "nominal"
+          ],
+          "node_term": "<urn:dag-consistency:52#node4>",
+          "seed": 52,
+          "target_class": "urn:dag-consistency:52#TargetClass1"
+        }
+      ],
+      "false_negatives": 2,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 4,
+      "query_true_positives": 2,
+      "true_positives": 2
+    },
+    "has-self, reflexive, subclass": {
+      "aux_query_recall": 0.875,
+      "consistency_precision": 1.0,
+      "engine_pairs": 7,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "has-self",
+            "reflexive",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:8#node5>",
+          "seed": 8,
+          "target_class": "urn:dag-consistency:8#TargetClass1"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 8,
+      "query_true_positives": 7,
+      "true_positives": 7
+    },
+    "has-self, subclass": {
+      "aux_query_recall": 0.9375,
+      "consistency_precision": 1.0,
+      "engine_pairs": 15,
+      "false_negative_examples": [
+        {
+          "constructs": [
+            "has-self",
+            "subclass"
+          ],
+          "node_term": "<urn:dag-consistency:8#node5>",
+          "seed": 8,
+          "target_class": "urn:dag-consistency:8#TargetClass2"
+        }
+      ],
+      "false_negatives": 1,
+      "false_positive_examples": [],
+      "false_positives": 0,
+      "oracle_pairs": 16,
+      "query_true_positives": 15,
+      "true_positives": 15
+    }
+  },
+  "engine_mode": "filtered_admissibility",
+  "engine_profile": "gpu-dl",
+  "generated_cases": 6,
+  "oracle_backend": "openllet",
+  "oracle_completed_cases": 6,
+  "oracle_error_cases": 0,
+  "oracle_timeout_cases": 0,
+  "requested_cases": 20,
+  "run_settings": {
+    "augment_property_domain_range": null,
+    "device": "cpu",
+    "engine_mode": "filtered_admissibility",
+    "engine_profile": "gpu-dl",
+    "generator_config": {
+      "allowed_constructs": [
+        "subclass",
+        "intersection",
+        "exists",
+        "datatype",
+        "has-value",
+        "data-oneof",
+        "nominal",
+        "has-self",
+        "reflexive",
+        "disjoint",
+        "domain",
+        "range",
+        "functional-data-property",
+        "negative-object-property",
+        "negative-data-property",
+        "has-key"
+      ],
+      "datatype_edge_probability": 0.35,
+      "disjoint_pair_probability": 0.1,
+      "domain_range_axiom_probability": 0.35,
+      "edge_probability": 0.18,
+      "max_axioms_per_target": 3,
+      "min_axioms_per_target": 1,
+      "num_datatype_properties": 2,
+      "num_individuals": 8,
+      "num_primitive_classes": 5,
+      "num_properties": 3,
+      "num_target_classes": 4,
+      "type_probability": 0.35
+    },
+    "materialize_hierarchy": null,
+    "max_attempts": 80,
+    "max_examples_per_bucket": 3,
+    "num_cases": 20,
+    "owlready2_reasoner": "hermit",
+    "save_cases": true,
+    "save_dir": "data\\runs\\coverage-harness",
+    "start_seed": 0,
+    "threshold": 0.999,
+    "timeout_seconds": 20.0
+  },
+  "timeout_seconds": 20.0,
+  "timings_ms": {
+    "base_consistency_check": 86821.59800024237,
+    "engine": 722.7239997591823,
+    "generation": 240.25929998606443,
+    "oracle": 28358.62829992827
+  },
+  "totals": {
+    "aux_query_recall": 0.7592592592592593,
+    "consistency_precision": 1.0,
+    "engine_pairs": 89,
+    "false_negatives": 26,
+    "false_positive_rate_over_engine_claims": 0.0,
+    "false_positives": 0,
+    "oracle_pairs": 108,
+    "query_true_positives": 82,
+    "true_positives": 89
+  }
+}

@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/negdemorgan-gap#> .
+
+ex:n a ex:NotA, ex:NotB .

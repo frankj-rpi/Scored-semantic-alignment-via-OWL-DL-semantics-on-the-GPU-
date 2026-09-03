@@ -1,0 +1,5 @@
+{
+  "backend": "openllet",
+  "error": "No OWLAPI classpath could be resolved.",
+  "status": "error"
+}

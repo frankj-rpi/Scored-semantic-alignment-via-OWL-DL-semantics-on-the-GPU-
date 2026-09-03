@@ -1,0 +1,44 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "has-key",
+        "nominal"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:52#node4>",
+      "profile": "gpu-dl",
+      "seed": 52,
+      "target_class": "urn:dag-consistency:52#TargetClass1"
+    },
+    {
+      "constructs": [
+        "datatype",
+        "exists",
+        "subclass"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:52#node4>",
+      "profile": "gpu-dl",
+      "seed": 52,
+      "target_class": "urn:dag-consistency:52#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-self",
+        "intersection",
+        "range",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "admissibility",
+      "node_term": "<urn:dag-consistency:52#node4>",
+      "profile": "gpu-dl",
+      "seed": 52,
+      "target_class": "urn:dag-consistency:52#TargetClass3"
+    }
+  ],
+  "false_positives": []
+}

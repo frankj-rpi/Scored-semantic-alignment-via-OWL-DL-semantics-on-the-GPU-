@@ -1,0 +1,99 @@
+{
+  "false_negatives": [
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "domain",
+        "exists",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node2>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "domain",
+        "exists",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node3>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "domain",
+        "exists",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node5>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "datatype",
+        "domain",
+        "exists",
+        "intersection",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node6>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass1"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-key",
+        "nominal",
+        "range",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node3>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass2"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "exists",
+        "has-key",
+        "nominal",
+        "range",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:7#node4>",
+      "profile": "gpu-dl",
+      "seed": 7,
+      "target_class": "urn:dag-consistency:7#TargetClass2"
+    }
+  ],
+  "false_positives": []
+}

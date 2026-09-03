@@ -195,6 +195,37 @@ class ClassMaterializationResult:
     super_dag_plan: Optional["SuperDAGExecutionPlan"] = None
 
 
+def _materialize_index_assertion_chunks(
+    mapping: RDFKGraphMapping,
+    chunks: Sequence[Tuple[torch.Tensor, torch.Tensor]],
+) -> List[Tuple[Identifier, URIRef]]:
+    materialized: List[Tuple[Identifier, URIRef]] = []
+    if not chunks:
+        return materialized
+    node_terms = mapping.node_terms
+    class_terms = mapping.class_terms
+    for node_idx_chunk, class_idx_chunk in chunks:
+        node_indices = node_idx_chunk.detach().cpu().tolist()
+        class_indices = class_idx_chunk.detach().cpu().tolist()
+        materialized.extend(
+            (node_terms[node_idx], class_terms[class_idx])
+            for node_idx, class_idx in zip(node_indices, class_indices)
+        )
+    return materialized
+
+
+def _mapping_cache_identity(mapping: RDFKGraphMapping) -> Tuple[int, int, int]:
+    return (id(mapping), id(mapping.class_terms), id(mapping.prop_terms))
+
+
+def _collect_dag_atomic_class_indices(dag: ConstraintDAG) -> frozenset[int]:
+    return frozenset(
+        node.class_idx
+        for node in dag.nodes
+        if node.ctype == ConstraintType.ATOMIC_CLASS and node.class_idx is not None
+    )
+
+
 @dataclass
 class NegativeBlockerSpec:
     target_class: URIRef
@@ -883,6 +914,48 @@ def _native_abox_with_added_type_indices(
     )
 
 
+def _select_dependency_relevant_identity_axioms(
+    *,
+    singleton_nominals: Dict[URIRef, Identifier],
+    has_key_axioms: Dict[URIRef, Tuple[URIRef, ...]],
+    dependency_closure: Optional["TargetDependencyClosure"],
+    target_classes: Optional[Sequence[str | URIRef]],
+) -> Tuple[Dict[URIRef, Identifier], Dict[URIRef, Tuple[URIRef, ...]]]:
+    if dependency_closure is not None:
+        relevant_classes = {
+            class_term
+            for class_term in (
+                list(dependency_closure.target_classes)
+                + list(dependency_closure.referenced_named_classes)
+                + list(dependency_closure.inferable_named_classes)
+            )
+            if isinstance(class_term, URIRef)
+        }
+    elif target_classes:
+        relevant_classes = {
+            URIRef(class_term) if isinstance(class_term, str) else class_term
+            for class_term in target_classes
+            if isinstance(class_term, (str, URIRef))
+        }
+    else:
+        relevant_classes = set()
+
+    if not relevant_classes:
+        return singleton_nominals, has_key_axioms
+
+    selected_singleton_nominals = {
+        class_term: member
+        for class_term, member in singleton_nominals.items()
+        if class_term in relevant_classes
+    }
+    selected_has_key_axioms = {
+        class_term: key_props
+        for class_term, key_props in has_key_axioms.items()
+        if class_term in relevant_classes
+    }
+    return selected_singleton_nominals, selected_has_key_axioms
+
+
 def _dataset_with_updated_native_types(
     dataset: ReasoningDataset,
     additions: Sequence[Tuple[Identifier, URIRef]],
@@ -891,12 +964,21 @@ def _dataset_with_updated_native_types(
         return dataset
 
     mapping = dataset.mapping
-    node_types = dataset.kg.node_types.clone()
+    pending_indices: List[Tuple[int, int]] = []
     for subj, class_term in additions:
         subj_idx = mapping.node_to_idx.get(subj)
         class_idx = mapping.class_to_idx.get(class_term)
         if subj_idx is None or class_idx is None:
             continue
+        if float(dataset.kg.node_types[subj_idx, class_idx].item()) >= 0.999:
+            continue
+        pending_indices.append((subj_idx, class_idx))
+
+    if not pending_indices:
+        return dataset
+
+    node_types = dataset.kg.node_types.clone()
+    for subj_idx, class_idx in pending_indices:
         node_types[subj_idx, class_idx] = 1.0
 
     kg = KGraph(
@@ -918,7 +1000,13 @@ def _dataset_with_updated_native_types(
         ontology_graph=dataset.ontology_graph,
         kg=kg,
         mapping=mapping,
-        native_abox=_native_abox_with_added_types(dataset.native_abox, additions),
+        native_abox=_native_abox_with_added_types(
+            dataset.native_abox,
+            [
+                (mapping.node_terms[subj_idx], mapping.class_terms[class_idx])
+                for subj_idx, class_idx in pending_indices
+            ],
+        ),
         preprocessing_plan=dataset.preprocessing_plan,
         preprocessing_timings=None,
         sameas_canonical_map=dataset.sameas_canonical_map,
@@ -930,12 +1018,10 @@ def _dataset_with_updated_native_type_indices(
     dataset: ReasoningDataset,
     added_node_indices: torch.Tensor,
     added_class_indices: torch.Tensor,
+    *,
+    update_native_abox: bool = True,
 ) -> ReasoningDataset:
-    if (
-        dataset.native_abox is None
-        or added_node_indices.numel() == 0
-        or added_class_indices.numel() == 0
-    ):
+    if added_node_indices.numel() == 0 or added_class_indices.numel() == 0:
         return dataset
 
     node_types = dataset.kg.node_types.clone()
@@ -960,10 +1046,14 @@ def _dataset_with_updated_native_type_indices(
         ontology_graph=dataset.ontology_graph,
         kg=kg,
         mapping=dataset.mapping,
-        native_abox=_native_abox_with_added_type_indices(
-            dataset.native_abox,
-            added_node_indices.detach().cpu().numpy().astype(np.int64, copy=False),
-            added_class_indices.detach().cpu().numpy().astype(np.int64, copy=False),
+        native_abox=(
+            _native_abox_with_added_type_indices(
+                dataset.native_abox,
+                added_node_indices.detach().cpu().numpy().astype(np.int64, copy=False),
+                added_class_indices.detach().cpu().numpy().astype(np.int64, copy=False),
+            )
+            if update_native_abox and dataset.native_abox is not None
+            else dataset.native_abox
         ),
         preprocessing_plan=dataset.preprocessing_plan,
         preprocessing_timings=None,
@@ -3560,15 +3650,8 @@ def collect_native_identity_canonicalization(
         edge_prop = native_abox.edge_prop.astype(np.int64, copy=False)
         edge_dst = native_abox.edge_dst.astype(np.int64, copy=False)
 
-        members_by_class_idx: Dict[int, List[int]] = defaultdict(list)
-        for subj_idx, class_idx in zip(type_src.tolist(), type_cls.tolist()):
-            members_by_class_idx[class_idx].append(subj_idx)
-
-        property_values_by_subject_prop_idx: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-        for subj_idx, prop_idx, obj_idx in zip(edge_src.tolist(), edge_prop.tolist(), edge_dst.tolist()):
-            property_values_by_subject_prop_idx[(subj_idx, prop_idx)].append(obj_idx)
-
-        class_key_specs: List[Tuple[int, Tuple[int, ...]]] = []
+        relevant_class_idx_to_key_prop_indices: Dict[int, Tuple[int, ...]] = {}
+        key_prop_idx_set: set[int] = set()
         for class_term, key_props in has_key_axioms.items():
             class_idx = mapping.class_to_idx.get(class_term)
             if class_idx is None:
@@ -3580,6 +3663,31 @@ def collect_native_identity_canonicalization(
             )
             if not prop_indices:
                 continue
+            relevant_class_idx_to_key_prop_indices[class_idx] = prop_indices
+            key_prop_idx_set.update(prop_indices)
+
+        members_by_class_idx: Dict[int, List[int]] = defaultdict(list)
+        for subj_idx, class_idx in zip(type_src.tolist(), type_cls.tolist()):
+            if class_idx in relevant_class_idx_to_key_prop_indices:
+                members_by_class_idx[class_idx].append(subj_idx)
+
+        key_subject_idx_set: set[int] = set()
+        for class_idx, members in members_by_class_idx.items():
+            if class_idx not in relevant_class_idx_to_key_prop_indices:
+                continue
+            if len(members) < 2:
+                continue
+            key_subject_idx_set.update(members)
+
+        property_values_by_subject_prop_idx: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+        if key_subject_idx_set and key_prop_idx_set:
+            for subj_idx, prop_idx, obj_idx in zip(edge_src.tolist(), edge_prop.tolist(), edge_dst.tolist()):
+                if subj_idx not in key_subject_idx_set or prop_idx not in key_prop_idx_set:
+                    continue
+                property_values_by_subject_prop_idx[(subj_idx, prop_idx)].append(obj_idx)
+
+        class_key_specs: List[Tuple[int, Tuple[int, ...]]] = []
+        for class_idx, prop_indices in relevant_class_idx_to_key_prop_indices.items():
             class_key_specs.append((class_idx, prop_indices))
 
         def _canonicalize_node_idx(node_idx: int) -> Tuple[str, str]:
@@ -3984,6 +4092,256 @@ def _collect_named_complement_class_pairs(
             maybe_add_pair(named_class, complement_target)
 
     return sorted(pairs, key=lambda item: (str(item[0]), str(item[1])))
+
+
+def _collect_exact_named_complement_partner_map(
+    ontology_graph: Graph,
+) -> Dict[URIRef, URIRef]:
+    partner_map: Dict[URIRef, URIRef] = {}
+    for left, right in _collect_named_complement_class_pairs(ontology_graph):
+        partner_map[left] = right
+        partner_map[right] = left
+    return partner_map
+
+
+def _collect_safe_contrapositive_named_class_rules(
+    ontology_graph: Graph,
+) -> List[Tuple[URIRef, URIRef]]:
+    """
+    Collect a narrow contrapositive closure over already-supported sufficient
+    rules.
+
+    We only derive a rule when:
+    - the original rule antecedent is an atomic named class U
+    - the original rule consequent is a named class V
+    - both U and V participate in exact named complement pairs
+
+    If U == not(U_bar) and V_bar == not(V), then from U -> V we may safely
+    derive V_bar -> U_bar.
+
+    This intentionally avoids arbitrary dualization over unsupported query
+    shapes. It relies only on exact named complements that already act as
+    proof-carrying negative-side objects in the native fragment.
+    """
+
+    complement_partner = _collect_exact_named_complement_partner_map(ontology_graph)
+    if not complement_partner:
+        return []
+
+    derived_rules: set[Tuple[URIRef, URIRef]] = set()
+    rule_set = collect_normalized_sufficient_condition_rules(ontology_graph)
+    for rule in rule_set.rules:
+        antecedent = rule.antecedent
+        if antecedent.kind != SufficientConditionKind.ATOMIC_CLASS:
+            continue
+        antecedent_class = antecedent.class_term
+        consequent_class = rule.consequent_class
+        if (
+            antecedent_class is None
+            or antecedent_class not in complement_partner
+            or consequent_class not in complement_partner
+        ):
+            continue
+        contraposed_antecedent = complement_partner[consequent_class]
+        contraposed_consequent = complement_partner[antecedent_class]
+        derived_rules.add((contraposed_antecedent, contraposed_consequent))
+
+    return sorted(derived_rules, key=lambda item: (str(item[0]), str(item[1])))
+
+
+def _collect_atomic_named_class_sufficient_rules(
+    ontology_graph: Graph,
+) -> List[Tuple[URIRef, URIRef]]:
+    """
+    Collect atomic named-class sufficient rules U -> V from the normalized
+    sufficient-condition layer.
+
+    These are safe to reuse during negative materialization because newly
+    materialized positive named classes may trigger ordinary atomic subclass /
+    equivalence consequences without requiring a second full RDFLib-driven pass.
+    """
+
+    derived_rules: set[Tuple[URIRef, URIRef]] = set()
+    rule_set = collect_normalized_sufficient_condition_rules(ontology_graph)
+    for rule in rule_set.rules:
+        antecedent = rule.antecedent
+        antecedent_class = antecedent.class_term
+        consequent_class = rule.consequent_class
+        if antecedent.kind != SufficientConditionKind.ATOMIC_CLASS:
+            continue
+        if not isinstance(antecedent_class, URIRef) or not isinstance(consequent_class, URIRef):
+            continue
+        if _is_datatype_term(antecedent_class) or _is_datatype_term(consequent_class):
+            continue
+        derived_rules.add((antecedent_class, consequent_class))
+    return sorted(derived_rules, key=lambda item: (str(item[0]), str(item[1])))
+
+
+def _extract_named_union_members(
+    ontology_graph: Graph,
+    expr: Identifier,
+) -> Optional[Tuple[URIRef, ...]]:
+    union_head = ontology_graph.value(expr, OWL.unionOf)
+    if not isinstance(union_head, BNode):
+        return None
+    members: List[URIRef] = []
+    for member in Collection(ontology_graph, union_head):
+        if not isinstance(member, URIRef) or _is_datatype_term(member):
+            return None
+        members.append(member)
+    if not members:
+        return None
+    return tuple(dict.fromkeys(members))
+
+
+def _collect_named_union_consequents(
+    ontology_graph: Graph,
+) -> Dict[URIRef, Tuple[URIRef, ...]]:
+    """
+    Collect exact named-class definitions of the form:
+
+    - X equivalentClass union(A1, ..., An)
+
+    restricted to named members only.
+    """
+
+    union_members_by_class: Dict[URIRef, Tuple[URIRef, ...]] = {}
+
+    def maybe_record(named_class: Identifier, expr: Identifier) -> None:
+        if not isinstance(named_class, URIRef) or _is_datatype_term(named_class):
+            return
+        members = _extract_named_union_members(ontology_graph, expr)
+        if members is None:
+            return
+        union_members_by_class[named_class] = tuple(sorted(members, key=str))
+
+    for named_class, _pred, expr in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        maybe_record(named_class, expr)
+    for expr, _pred, named_class in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        maybe_record(named_class, expr)
+
+    return union_members_by_class
+
+
+def _extract_named_intersection_members(
+    ontology_graph: Graph,
+    expr: Identifier,
+) -> Optional[Tuple[URIRef, ...]]:
+    intersection_head = ontology_graph.value(expr, OWL.intersectionOf)
+    if not isinstance(intersection_head, BNode):
+        return None
+    members: List[URIRef] = []
+    for member in Collection(ontology_graph, intersection_head):
+        if not isinstance(member, URIRef) or _is_datatype_term(member):
+            return None
+        members.append(member)
+    if not members:
+        return None
+    return tuple(dict.fromkeys(members))
+
+
+def _collect_named_intersection_consequents(
+    ontology_graph: Graph,
+) -> Dict[URIRef, Tuple[URIRef, ...]]:
+    """
+    Collect exact named-class definitions of the form:
+
+    - X equivalentClass intersection(A1, ..., An)
+
+    restricted to named members only.
+    """
+
+    intersection_members_by_class: Dict[URIRef, Tuple[URIRef, ...]] = {}
+
+    def maybe_record(named_class: Identifier, expr: Identifier) -> None:
+        if not isinstance(named_class, URIRef) or _is_datatype_term(named_class):
+            return
+        members = _extract_named_intersection_members(ontology_graph, expr)
+        if members is None:
+            return
+        intersection_members_by_class[named_class] = tuple(sorted(members, key=str))
+
+    for named_class, _pred, expr in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        maybe_record(named_class, expr)
+    for expr, _pred, named_class in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        maybe_record(named_class, expr)
+
+    return intersection_members_by_class
+
+
+def _collect_safe_negative_union_bridge_rules(
+    ontology_graph: Graph,
+) -> List[Tuple[URIRef, URIRef]]:
+    """
+    Collect a narrow De Morgan-style bridge:
+
+    If X == union(A1, ..., An) and NX == not(X) with NX named exactly, then
+    derive NX -> not(Ai) for each named Ai.
+
+    This is intentionally one-way and limited to named union members.
+    """
+
+    complement_partner = _collect_exact_named_complement_partner_map(ontology_graph)
+    union_members_by_class = _collect_named_union_consequents(ontology_graph)
+    bridge_rules: set[Tuple[URIRef, URIRef]] = set()
+    for union_class, union_members in union_members_by_class.items():
+        negative_witness = complement_partner.get(union_class)
+        if negative_witness is None:
+            continue
+        for member in union_members:
+            if member not in complement_partner:
+                continue
+            bridge_rules.add((negative_witness, member))
+    return sorted(bridge_rules, key=lambda item: (str(item[0]), str(item[1])))
+
+
+def _collect_safe_negative_union_reverse_bridge_specs(
+    ontology_graph: Graph,
+) -> List[Tuple[Tuple[URIRef, ...], URIRef]]:
+    """
+    Collect the reverse half of the narrow De Morgan bridge:
+
+    If X == union(A1, ..., An) and NX == not(X) with NX named exactly, then
+    from not(A1) & ... & not(An) we may derive NX, but only when every member
+    Ai has an exact named complement witness.
+
+    This stays within the same exact named complement fragment as the forward
+    bridge and does not license arbitrary anonymous dualization.
+    """
+
+    complement_partner = _collect_exact_named_complement_partner_map(ontology_graph)
+    union_members_by_class = _collect_named_union_consequents(ontology_graph)
+    reverse_specs: List[Tuple[Tuple[URIRef, ...], URIRef]] = []
+    for union_class, union_members in union_members_by_class.items():
+        negative_witness = complement_partner.get(union_class)
+        if negative_witness is None:
+            continue
+        negative_members: List[URIRef] = []
+        for member in union_members:
+            negative_member = complement_partner.get(member)
+            if negative_member is None:
+                negative_members = []
+                break
+            negative_members.append(negative_member)
+        if not negative_members:
+            continue
+        reverse_specs.append((tuple(sorted(dict.fromkeys(negative_members), key=str)), negative_witness))
+    return sorted(reverse_specs, key=lambda item: (str(item[1]), tuple(str(member) for member in item[0])))
+
+
+def _negative_union_bridge_is_supported(
+    ontology_graph: Graph,
+    union_class: Identifier,
+) -> bool:
+    if not isinstance(union_class, URIRef) or _is_datatype_term(union_class):
+        return False
+    complement_partner = _collect_exact_named_complement_partner_map(ontology_graph)
+    if union_class not in complement_partner:
+        return False
+    union_members = _collect_named_union_consequents(ontology_graph).get(union_class)
+    if not union_members:
+        return False
+    return all(member in complement_partner for member in union_members)
 
 
 def _negative_property_helper_term(prop_term: URIRef) -> URIRef:
@@ -5809,6 +6167,12 @@ def build_reasoning_dataset_from_graphs(
         if preprocessing_plan.materialize_haskey_equality.enabled
         else {}
     )
+    selected_singleton_nominals, selected_has_key_axioms = _select_dependency_relevant_identity_axioms(
+        singleton_nominals=singleton_nominals,
+        has_key_axioms=active_has_key_axioms,
+        dependency_closure=dependency_closure,
+        target_classes=target_classes,
+    )
     include_literals = include_literals or bool(active_has_key_axioms)
     can_incrementally_build_scan_cache = (
         (not preprocessing_plan.materialize_sameas.enabled or native_sameas_canonicalization)
@@ -5991,8 +6355,8 @@ def build_reasoning_dataset_from_graphs(
             _materialize_sameas_closure_in_place(
                 effective_data_graph,
                 ontology_graph=ontology_graph,
-                singleton_nominals=singleton_nominals,
-                has_key_axioms=active_has_key_axioms,
+                singleton_nominals=selected_singleton_nominals,
+                has_key_axioms=selected_has_key_axioms,
             )
             sameas_pass_ms = (perf_counter() - t0) * 1000.0
             preprocessing_timings.sameas_elapsed_ms += sameas_pass_ms
@@ -6085,7 +6449,7 @@ def build_reasoning_dataset_from_graphs(
             ontology_graph=ontology_graph,
             native_abox=native_abox,
             explicit_sameas=preprocessing_plan.materialize_sameas.enabled,
-            has_key_axioms=active_has_key_axioms,
+            has_key_axioms=selected_has_key_axioms,
             enable_haskey=preprocessing_plan.materialize_haskey_equality.enabled,
         )
         native_abox = canonicalize_native_abox_sameas(
@@ -7343,12 +7707,15 @@ def _negative_fragment_has_disjunctive_structure(
         ):
             return True
     complement_target = ontology_graph.value(expr, OWL.complementOf)
-    if complement_target is not None and _negative_fragment_has_disjunctive_structure(
-        ontology_graph,
-        complement_target,
-        visited=visited,
-    ):
-        return True
+    if complement_target is not None:
+        if _negative_union_bridge_is_supported(ontology_graph, complement_target):
+            return False
+        if _negative_fragment_has_disjunctive_structure(
+            ontology_graph,
+            complement_target,
+            visited=visited,
+        ):
+            return True
     return False
 
 
@@ -7396,6 +7763,7 @@ def compile_normalized_sufficient_condition_to_dag(
     compile_context: Optional[OntologyCompileContext] = None,
     intersection_agg: IntersectionAgg = IntersectionAgg.MIN,
     cardinality_agg: CardinalityAgg = CardinalityAgg.STRICT,
+    allow_extended_cardinality: bool = True,
 ) -> ConstraintDAG:
     nodes: List[ConstraintNode] = []
     memo: Dict[NormalizedSufficientCondition, int] = {}
@@ -7496,6 +7864,18 @@ def compile_normalized_sufficient_condition_to_dag(
             if len(term.children) != 1:
                 raise ValueError("MIN_CARDINALITY sufficient conditions must have exactly one child.")
             child_idx = compile_condition(term.children[0])
+            if term.cardinality_target <= 1:
+                idx = compile_exists_family_restriction(
+                    prop=term.prop_term,
+                    prop_direction=term.prop_direction,
+                    child_idx=child_idx,
+                )
+                memo[term] = idx
+                return idx
+            if not allow_extended_cardinality:
+                raise ValueError(
+                    f"minCardinality({term.prop_term.n3()}, {term.cardinality_target}) is outside the current native fragment."
+                )
             idx = new_node(
                 ctype=ConstraintType.MIN_CARDINALITY_RESTRICTION,
                 prop_idx=mapping.prop_to_idx[term.prop_term],
@@ -7526,6 +7906,7 @@ def compile_sufficient_condition_dag(
     include_atomic_seed: bool = True,
     intersection_agg: IntersectionAgg = IntersectionAgg.MIN,
     cardinality_agg: CardinalityAgg = CardinalityAgg.STRICT,
+    allow_extended_cardinality: bool = True,
 ) -> ConstraintDAG:
     target_term = URIRef(target_class) if isinstance(target_class, str) else target_class
     rules = rule_set or collect_normalized_sufficient_condition_rules(ontology_graph)
@@ -7556,6 +7937,7 @@ def compile_sufficient_condition_dag(
             compile_context=compile_context,
             intersection_agg=intersection_agg,
             cardinality_agg=cardinality_agg,
+            allow_extended_cardinality=allow_extended_cardinality,
         )
 
     nodes: List[ConstraintNode] = []
@@ -7758,6 +8140,18 @@ def compile_sufficient_condition_dag(
             if len(term.children) != 1:
                 raise ValueError("MIN_CARDINALITY sufficient conditions must have exactly one child.")
             child_idx = compile_condition(term.children[0])
+            if term.cardinality_target <= 1:
+                idx = compile_exists_family_restriction(
+                    prop=term.prop_term,
+                    prop_direction=term.prop_direction,
+                    child_idx=child_idx,
+                )
+                memo[term] = idx
+                return idx
+            if not allow_extended_cardinality:
+                raise ValueError(
+                    f"minCardinality({term.prop_term.n3()}, {term.cardinality_target}) is outside the current native fragment."
+                )
             idx = new_node(
                 ctype=ConstraintType.MIN_CARDINALITY_RESTRICTION,
                 prop_idx=mapping.prop_to_idx[term.prop_term],
@@ -8557,6 +8951,7 @@ def compile_class_to_dag(
     augment_property_domain_range: bool = False,
     dependency_analysis: Optional[NamedClassDependencyAnalysis] = None,
     compile_context: Optional[OntologyCompileContext] = None,
+    allow_extended_cardinality: bool = True,
 ) -> ConstraintDAG:
     """
     Compile a small OWL fragment into a ConstraintDAG.
@@ -9069,12 +9464,33 @@ def compile_class_to_dag(
                         raise ValueError(f"Unsupported cardinality shape for {expr.n3()}.")
 
                     if min_card is not None:
+                        if min_card <= 1:
+                            idx = compile_property_restriction(
+                                prop=prop,
+                                prop_direction=prop_direction,
+                                child_idx=top_node(),
+                                universal=False,
+                            )
+                            memo[expr] = idx
+                            return idx
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"minCardinality({prop.n3()}, {min_card}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.MIN_CARDINALITY_RESTRICTION
                         target = min_card
                     elif max_card is not None:
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"maxCardinality({prop.n3()}, {max_card}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.MAX_CARDINALITY_RESTRICTION
                         target = max_card
                     else:
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"cardinality({prop.n3()}, {exact_card}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.EXACT_CARDINALITY_RESTRICTION
                         target = exact_card
 
@@ -9099,12 +9515,33 @@ def compile_class_to_dag(
 
                     child_idx = compile_expr(on_class)
                     if min_qualified is not None:
+                        if min_qualified <= 1:
+                            idx = compile_property_restriction(
+                                prop=prop,
+                                prop_direction=prop_direction,
+                                child_idx=child_idx,
+                                universal=False,
+                            )
+                            memo[expr] = idx
+                            return idx
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"minQualifiedCardinality({prop.n3()}, {min_qualified}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.MIN_CARDINALITY_RESTRICTION
                         target = min_qualified
                     elif max_qualified is not None:
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"maxQualifiedCardinality({prop.n3()}, {max_qualified}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.MAX_CARDINALITY_RESTRICTION
                         target = max_qualified
                     else:
+                        if not allow_extended_cardinality:
+                            raise ValueError(
+                                f"qualifiedCardinality({prop.n3()}, {exact_qualified}) is outside the current native fragment."
+                            )
                         ctype = ConstraintType.EXACT_CARDINALITY_RESTRICTION
                         target = exact_qualified
 
@@ -9472,6 +9909,7 @@ def materialize_positive_sufficient_class_inferences(
     max_iterations: int = 10,
     device: str = "cpu",
     enable_super_dag: bool = False,
+    allow_extended_cardinality: bool = True,
     unique_name_assumption_for_cardinality: bool = False,
 ) -> ClassMaterializationResult:
     """
@@ -9643,6 +10081,7 @@ def materialize_positive_sufficient_class_inferences(
             )
         )
     native_fast_dataset: Optional[ReasoningDataset] = None
+    native_fast_inferred_assertion_chunks: List[Tuple[torch.Tensor, torch.Tensor]] = []
     can_use_super_dag = False
     if enable_super_dag and use_native_gpu_el_loop and len(target_classes_to_materialize) > 1:
         plan_key = tuple(
@@ -9663,6 +10102,15 @@ def materialize_positive_sufficient_class_inferences(
             )
             sufficient_compile_context.super_dag_plan_cache[plan_key] = super_dag_plan
         can_use_super_dag = any(len(group.target_order) > 1 or group.is_cyclic for group in super_dag_plan.groups)
+    super_dag_class_indices_by_group: Dict[
+        Tuple[int, Tuple[Identifier, ...], Tuple[URIRef, ...]],
+        torch.Tensor,
+    ] = {}
+    super_dag_dependency_class_indices_by_group: Dict[
+        Tuple[int, Tuple[int, int, int]],
+        frozenset[int],
+    ] = {}
+    previous_iteration_added_class_indices: Optional[frozenset[int]] = None
 
     def _attach_dataset_refresh_breakdown(
         dataset_node: ProfileNode,
@@ -9957,6 +10405,7 @@ def materialize_positive_sufficient_class_inferences(
                             rule_set=base_rule_set,
                             antecedents_by_consequent=antecedents_by_consequent,
                             compile_context=sufficient_compile_context,
+                            allow_extended_cardinality=allow_extended_cardinality,
                         )
                         compiled_dags[class_term] = dag
                     if not can_use_super_dag:
@@ -9967,8 +10416,7 @@ def materialize_positive_sufficient_class_inferences(
                             continue
                         cache_key = (
                             tuple(group.target_order),
-                            tuple(dataset.mapping.class_terms),
-                            tuple(dataset.mapping.prop_terms),
+                            _mapping_cache_identity(dataset.mapping),
                         )
                         merged_super_dag = sufficient_compile_context.super_dag_cache.get(cache_key)
                         if merged_super_dag is None:
@@ -9979,8 +10427,7 @@ def materialize_positive_sufficient_class_inferences(
                 elif can_use_super_dag:
                     cache_key = (
                         tuple(target_classes_to_materialize),
-                        tuple(dataset.mapping.class_terms),
-                        tuple(dataset.mapping.prop_terms),
+                        _mapping_cache_identity(dataset.mapping),
                     )
                     merged_super_dag = sufficient_compile_context.super_dag_cache.get(cache_key)
                     if merged_super_dag is None:
@@ -9995,10 +10442,8 @@ def materialize_positive_sufficient_class_inferences(
             if can_use_super_dag and super_dag_plan is not None:
                 node_terms = dataset.mapping.node_terms
                 current_node_types = reasoner.eval_graph.node_types
-                additions_this_iteration: List[Tuple[Identifier, URIRef]] = []
                 any_additions_this_iteration = False
-                added_node_index_chunks: List[torch.Tensor] = []
-                added_class_index_chunks: List[torch.Tensor] = []
+                added_class_indices_this_iteration: set[int] = set()
                 for group_idx, group in enumerate(super_dag_plan.groups, start=1):
                     group_targets = list(group.target_order)
                     if not group_targets:
@@ -10012,10 +10457,53 @@ def materialize_positive_sufficient_class_inferences(
                         notes="super_dag_group",
                     ) as group_node:
                         group_eval_elapsed_ms = 0.0
+                        group_candidate_elapsed_ms = 0.0
                         group_update_elapsed_ms = 0.0
                         group_eval_count = 0
+                        group_candidate_count = 0
                         group_update_count = 0
                         cuda_eval_events: List[Tuple[torch.cuda.Event, torch.cuda.Event]] = []
+                        group_cache_key = (
+                            group_idx,
+                            _mapping_cache_identity(dataset.mapping),
+                        )
+                        class_indices_for_cols = super_dag_class_indices_by_group.get(group_cache_key)
+                        if class_indices_for_cols is None:
+                            class_indices_for_cols = torch.tensor(
+                                [dataset.mapping.class_to_idx[class_term] for class_term in group_targets],
+                                dtype=torch.long,
+                            )
+                            super_dag_class_indices_by_group[group_cache_key] = class_indices_for_cols
+                        dependency_group_cache_key = (
+                            group_idx,
+                            _mapping_cache_identity(dataset.mapping),
+                        )
+                        dependency_class_indices = super_dag_dependency_class_indices_by_group.get(
+                            dependency_group_cache_key
+                        )
+                        if dependency_class_indices is None:
+                            dependency_class_indices = frozenset(
+                                class_idx
+                                for class_term in group_targets
+                                for class_idx in _collect_dag_atomic_class_indices(compiled_dags[class_term])
+                            )
+                            super_dag_dependency_class_indices_by_group[
+                                dependency_group_cache_key
+                            ] = dependency_class_indices
+                        if (
+                            previous_iteration_added_class_indices is not None
+                            and dependency_class_indices
+                            and dependency_class_indices.isdisjoint(previous_iteration_added_class_indices)
+                        ):
+                            group_node.add_child(
+                                ProfileNode(
+                                    name="group_skip",
+                                    label="skipped: no dependent class updates from previous iteration",
+                                    elapsed_ms_inclusive=0.0,
+                                    meta={"category": "host_runtime"},
+                                )
+                            )
+                            continue
                         while True:
                             if device.startswith("cuda"):
                                 start_event = torch.cuda.Event(enable_timing=True)
@@ -10032,8 +10520,7 @@ def materialize_positive_sufficient_class_inferences(
                                 else:
                                     cache_key = (
                                         tuple(group.target_order),
-                                        tuple(dataset.mapping.class_terms),
-                                        tuple(dataset.mapping.prop_terms),
+                                        _mapping_cache_identity(dataset.mapping),
                                     )
                                     group_merged_dag = sufficient_compile_context.super_dag_cache[cache_key]
                                     group_scores = reasoner.evaluate_merged_roots(
@@ -10055,8 +10542,7 @@ def materialize_positive_sufficient_class_inferences(
                                 else:
                                     cache_key = (
                                         tuple(group.target_order),
-                                        tuple(dataset.mapping.class_terms),
-                                        tuple(dataset.mapping.prop_terms),
+                                        _mapping_cache_identity(dataset.mapping),
                                     )
                                     group_merged_dag = sufficient_compile_context.super_dag_cache[cache_key]
                                     group_scores = reasoner.evaluate_merged_roots(
@@ -10066,32 +10552,32 @@ def materialize_positive_sufficient_class_inferences(
                                 group_eval_elapsed_ms += (perf_counter() - eval_t0) * 1000.0
                             group_eval_count += 1
 
-                            class_indices_for_cols = torch.tensor(
-                                [dataset.mapping.class_to_idx[class_term] for class_term in group_targets],
-                                device=group_scores.device,
-                                dtype=torch.long,
-                            )
+                            candidate_t0 = perf_counter()
+                            group_class_indices_for_device = class_indices_for_cols.to(group_scores.device)
                             candidate_matrix = group_scores >= threshold
-                            existing_type_matrix = current_node_types[:, class_indices_for_cols] >= threshold
+                            existing_type_matrix = (
+                                current_node_types[:, group_class_indices_for_device] >= threshold
+                            )
                             positive_pairs = torch.nonzero(candidate_matrix & (~existing_type_matrix), as_tuple=False)
+                            group_candidate_elapsed_ms += (perf_counter() - candidate_t0) * 1000.0
+                            group_candidate_count += 1
                             if positive_pairs.numel() == 0:
                                 break
 
                             update_t0 = perf_counter()
                             added_node_indices = positive_pairs[:, 0]
                             added_class_col_indices = positive_pairs[:, 1]
-                            added_class_indices = class_indices_for_cols[added_class_col_indices]
-                            added_node_indices_cpu = added_node_indices.detach().cpu().tolist()
-                            added_class_col_indices_cpu = added_class_col_indices.detach().cpu().tolist()
-                            additions_this_round = [
-                                (node_terms[node_idx], group_targets[class_col_idx])
-                                for node_idx, class_col_idx in zip(added_node_indices_cpu, added_class_col_indices_cpu)
-                            ]
-                            inferred_assertions.extend(additions_this_round)
-                            additions_this_iteration.extend(additions_this_round)
+                            added_class_indices = group_class_indices_for_device[added_class_col_indices]
+                            native_fast_inferred_assertion_chunks.append(
+                                (
+                                    added_node_indices.detach().clone(),
+                                    added_class_indices.detach().clone(),
+                                )
+                            )
                             any_additions_this_iteration = True
-                            added_node_index_chunks.append(added_node_indices.detach().clone())
-                            added_class_index_chunks.append(added_class_indices.detach().clone())
+                            added_class_indices_this_iteration.update(
+                                int(class_idx) for class_idx in added_class_indices.detach().cpu().tolist()
+                            )
                             reasoner.apply_type_updates(
                                 added_node_indices,
                                 added_class_indices,
@@ -10122,6 +10608,15 @@ def materialize_positive_sufficient_class_inferences(
                                     meta={"category": "device_runtime", "device": device},
                                 )
                             )
+                        if group_candidate_count:
+                            group_node.add_child(
+                                ProfileNode(
+                                    name="candidate_scan_total",
+                                    label=f"candidate scan total ({group_candidate_count} passes)",
+                                    elapsed_ms_inclusive=group_candidate_elapsed_ms,
+                                    meta={"category": "host_runtime"},
+                                )
+                            )
                         if group_update_count:
                             group_node.add_child(
                                 ProfileNode(
@@ -10138,15 +10633,15 @@ def materialize_positive_sufficient_class_inferences(
                     terminated_early = True
                     break
 
-                if added_node_index_chunks and added_class_index_chunks:
-                    dataset = _dataset_with_updated_native_type_indices(
-                        dataset,
-                        torch.cat(added_node_index_chunks, dim=0),
-                        torch.cat(added_class_index_chunks, dim=0),
-                    )
-                current_data_graph = _ensure_mutable_graph(dataset.data_graph)
-                pending_type_assertions = additions_this_iteration
+                with profiler.scoped(
+                    "native_dataset_update",
+                    "native dataset update",
+                    category="host_runtime",
+                ):
+                    current_data_graph = dataset.data_graph
+                pending_type_assertions = None
                 native_fast_dataset = dataset
+                previous_iteration_added_class_indices = frozenset(added_class_indices_this_iteration)
                 timings.iteration_timings.append(iteration_timing)
                 continue
             with profiler.scoped(
@@ -10300,6 +10795,42 @@ def materialize_positive_sufficient_class_inferences(
     if dataset.preprocessing_timings is not None:
         _accumulate_preprocessing_timings(timings, dataset.preprocessing_timings)
         timings.final_dataset_timings = dataset.preprocessing_timings
+    if (
+        use_native_gpu_el_loop
+        and dataset.native_abox is not None
+        and native_fast_inferred_assertion_chunks
+    ):
+        final_added_node_indices = torch.cat(
+            [node_idx_chunk for node_idx_chunk, _class_idx_chunk in native_fast_inferred_assertion_chunks],
+            dim=0,
+        )
+        final_added_class_indices = torch.cat(
+            [class_idx_chunk for _node_idx_chunk, class_idx_chunk in native_fast_inferred_assertion_chunks],
+            dim=0,
+        )
+        dataset = ReasoningDataset(
+            schema_graph=dataset.schema_graph,
+            data_graph=dataset.data_graph,
+            ontology_graph=dataset.ontology_graph,
+            kg=dataset.kg,
+            mapping=dataset.mapping,
+            native_abox=_native_abox_with_added_type_indices(
+                dataset.native_abox,
+                final_added_node_indices.detach().cpu().numpy().astype(np.int64, copy=False),
+                final_added_class_indices.detach().cpu().numpy().astype(np.int64, copy=False),
+            ),
+            preprocessing_plan=dataset.preprocessing_plan,
+            preprocessing_timings=dataset.preprocessing_timings,
+            sameas_canonical_map=dataset.sameas_canonical_map,
+            sameas_members_by_canonical=dataset.sameas_members_by_canonical,
+        )
+    if native_fast_inferred_assertion_chunks:
+        inferred_assertions.extend(
+            _materialize_index_assertion_chunks(
+                dataset.mapping,
+                native_fast_inferred_assertion_chunks,
+            )
+        )
     timings.total_elapsed_ms = (perf_counter() - total_t0) * 1000.0
     timings.profile_tree = profiler.build_tree()
     return ClassMaterializationResult(
@@ -10451,8 +10982,13 @@ def materialize_negative_class_inferences(
     - explicit negative rdf:type assertions encoded as owl:NegativePropertyAssertion
     - named class disjointness: A disjointWith B, so A(x) => not B(x)
     - exact named complements: A == not B, so A(x) => not B(x) and not A(x) => B(x)
+    - narrow contraposition over compiled atomic sufficient rules when both
+      sides are backed by exact named complements
+    - one-way De Morgan bridge for exact named complements of named unions:
+      not(A1 or ... or An) => not(Ai)
 
-    This intentionally does not apply arbitrary contraposition over sufficient rules.
+    This intentionally does not apply arbitrary contraposition over unsupported
+    sufficient-rule shapes.
     """
 
     target_filter = (
@@ -10464,6 +11000,13 @@ def materialize_negative_class_inferences(
     explicit_negative_assertions = _collect_explicit_negative_class_assertions(dataset.ontology_graph)
     disjoint_pairs = _collect_named_disjoint_class_pairs(dataset.ontology_graph)
     complement_pairs = _collect_named_complement_class_pairs(dataset.ontology_graph)
+    atomic_positive_rules = _collect_atomic_named_class_sufficient_rules(dataset.ontology_graph)
+    contrapositive_rules = _collect_safe_contrapositive_named_class_rules(dataset.ontology_graph)
+    negative_union_bridge_rules = _collect_safe_negative_union_bridge_rules(dataset.ontology_graph)
+    negative_union_reverse_bridge_specs = _collect_safe_negative_union_reverse_bridge_specs(
+        dataset.ontology_graph
+    )
+    named_intersection_consequents = _collect_named_intersection_consequents(dataset.ontology_graph)
 
     relevant_class_terms: set[URIRef] = {
         class_term
@@ -10476,6 +11019,21 @@ def materialize_negative_class_inferences(
     for left, right in complement_pairs:
         relevant_class_terms.add(left)
         relevant_class_terms.add(right)
+    for antecedent_class, consequent_class in atomic_positive_rules:
+        relevant_class_terms.add(antecedent_class)
+        relevant_class_terms.add(consequent_class)
+    for antecedent_class, consequent_class in contrapositive_rules:
+        relevant_class_terms.add(antecedent_class)
+        relevant_class_terms.add(consequent_class)
+    for negative_witness_class, member_class in negative_union_bridge_rules:
+        relevant_class_terms.add(negative_witness_class)
+        relevant_class_terms.add(member_class)
+    for negative_member_classes, negative_witness_class in negative_union_reverse_bridge_specs:
+        relevant_class_terms.add(negative_witness_class)
+        relevant_class_terms.update(negative_member_classes)
+    for consequent_class, member_classes in named_intersection_consequents.items():
+        relevant_class_terms.add(consequent_class)
+        relevant_class_terms.update(member_classes)
     if target_filter is not None:
         relevant_class_terms.update(target_filter)
 
@@ -10528,10 +11086,81 @@ def materialize_negative_class_inferences(
         if left_idx is None or right_idx is None:
             continue
         pair_specs.append((left_idx, right_idx, True))
+    positive_rule_specs: List[Tuple[int, int]] = []
+    for antecedent_class, consequent_class in atomic_positive_rules:
+        antecedent_idx = rel_pos.get(antecedent_class)
+        consequent_idx = rel_pos.get(consequent_class)
+        if antecedent_idx is None or consequent_idx is None:
+            continue
+        positive_rule_specs.append((antecedent_idx, consequent_idx))
+    for antecedent_class, consequent_class in contrapositive_rules:
+        antecedent_idx = rel_pos.get(antecedent_class)
+        consequent_idx = rel_pos.get(consequent_class)
+        if antecedent_idx is None or consequent_idx is None:
+            continue
+        positive_rule_specs.append((antecedent_idx, consequent_idx))
+    positive_intersection_specs: List[Tuple[Tuple[int, ...], int]] = []
+    for consequent_class, member_classes in named_intersection_consequents.items():
+        consequent_idx = rel_pos.get(consequent_class)
+        if consequent_idx is None:
+            continue
+        member_indices = tuple(
+            rel_pos[member_class]
+            for member_class in member_classes
+            if member_class in rel_pos
+        )
+        if len(member_indices) != len(member_classes) or not member_indices:
+            continue
+        positive_intersection_specs.append((member_indices, consequent_idx))
+    negative_bridge_specs: List[Tuple[int, int]] = []
+    for negative_witness_class, member_class in negative_union_bridge_rules:
+        negative_witness_idx = rel_pos.get(negative_witness_class)
+        member_idx = rel_pos.get(member_class)
+        if negative_witness_idx is None or member_idx is None:
+            continue
+        negative_bridge_specs.append((negative_witness_idx, member_idx))
+    negative_reverse_bridge_specs: List[Tuple[Tuple[int, ...], int]] = []
+    for negative_member_classes, negative_witness_class in negative_union_reverse_bridge_specs:
+        negative_witness_idx = rel_pos.get(negative_witness_class)
+        if negative_witness_idx is None:
+            continue
+        negative_member_indices = tuple(
+            rel_pos[negative_member_class]
+            for negative_member_class in negative_member_classes
+            if negative_member_class in rel_pos
+        )
+        if (
+            len(negative_member_indices) != len(negative_member_classes)
+            or not negative_member_indices
+        ):
+            continue
+        negative_reverse_bridge_specs.append((negative_member_indices, negative_witness_idx))
 
     changed = True
     while changed:
         changed = False
+        for antecedent_idx, consequent_idx in positive_rule_specs:
+            if torch.any(pos_matrix[:, antecedent_idx] & ~pos_matrix[:, consequent_idx]).item():
+                pos_matrix[:, consequent_idx] |= pos_matrix[:, antecedent_idx]
+                changed = True
+        for member_indices, consequent_idx in positive_intersection_specs:
+            member_mask = pos_matrix[:, member_indices[0]].clone()
+            for member_idx in member_indices[1:]:
+                member_mask &= pos_matrix[:, member_idx]
+            if torch.any(member_mask & ~pos_matrix[:, consequent_idx]).item():
+                pos_matrix[:, consequent_idx] |= member_mask
+                changed = True
+        for negative_witness_idx, member_idx in negative_bridge_specs:
+            if torch.any(pos_matrix[:, negative_witness_idx] & ~neg_matrix[:, member_idx]).item():
+                neg_matrix[:, member_idx] |= pos_matrix[:, negative_witness_idx]
+                changed = True
+        for negative_member_indices, negative_witness_idx in negative_reverse_bridge_specs:
+            negative_member_mask = pos_matrix[:, negative_member_indices[0]].clone()
+            for negative_member_idx in negative_member_indices[1:]:
+                negative_member_mask &= pos_matrix[:, negative_member_idx]
+            if torch.any(negative_member_mask & ~pos_matrix[:, negative_witness_idx]).item():
+                pos_matrix[:, negative_witness_idx] |= negative_member_mask
+                changed = True
         for left_idx, right_idx, is_complement in pair_specs:
             if torch.any(pos_matrix[:, left_idx] & ~neg_matrix[:, right_idx]).item():
                 neg_matrix[:, right_idx] |= pos_matrix[:, left_idx]
@@ -10838,6 +11467,7 @@ def materialize_stratified_class_inferences(
     max_iterations: int = 10,
     device: str = "cpu",
     enable_super_dag: bool = False,
+    allow_extended_cardinality: bool = True,
     conflict_policy: ConflictPolicy = ConflictPolicy.SUPPRESS_DERIVED_KEEP_ASSERTED,
     enable_negative_verification: bool = True,
     enable_negative_materialization: bool = False,
@@ -10868,6 +11498,7 @@ def materialize_stratified_class_inferences(
         max_iterations=max_iterations,
         device=device,
         enable_super_dag=enable_super_dag,
+        allow_extended_cardinality=allow_extended_cardinality,
     )
     positive_profile = positive_result.profile_tree
     if positive_profile is not None:

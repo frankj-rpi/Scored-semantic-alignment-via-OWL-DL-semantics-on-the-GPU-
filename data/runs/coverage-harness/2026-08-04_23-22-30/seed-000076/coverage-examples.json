@@ -1,0 +1,39 @@
+{
+  "false_negatives": [],
+  "false_positives": [
+    {
+      "constructs": [
+        "atomic",
+        "domain",
+        "exists",
+        "has-self",
+        "has-value",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "_:N3d84ee54ff52443b88538b02ceb690fa",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass0"
+    },
+    {
+      "constructs": [
+        "atomic",
+        "domain",
+        "exists",
+        "has-self",
+        "has-value",
+        "nominal",
+        "subclass",
+        "union"
+      ],
+      "engine_mode": "stratified",
+      "node_term": "<urn:dag-consistency:76#prop1>",
+      "profile": "gpu-dl",
+      "seed": 76,
+      "target_class": "urn:dag-consistency:76#TargetClass0"
+    }
+  ]
+}

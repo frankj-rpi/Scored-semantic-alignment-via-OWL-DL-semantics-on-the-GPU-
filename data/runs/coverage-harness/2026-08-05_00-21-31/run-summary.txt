@@ -1,0 +1,29 @@
+=== Coverage Harness ===
+Engine mode: stratified
+Engine profile: gpu-dl
+Oracle backend: openllet
+Oracle timeout: 20.0 s
+Requested cases: 20
+Generated base-consistent cases: 20
+Generation attempts: 43
+Oracle-completed cases: 20
+Oracle timeouts: 0
+Oracle errors: 0
+Engine novel pairs: 0
+Oracle novel pairs: 0
+True positives: 0
+False positives: 0
+False negatives: 0
+Precision: 0.0000
+Recall: 0.0000
+False-positive rate over engine claims: 0.0000
+Saved cases: data\runs\coverage-harness\2026-08-05_00-21-31
+
+Stage timings:
+  - Random case generation: 91.760 ms
+  - Base consistency filtering: 38442.121 ms
+  - Engine runs: 404.583 ms
+  - Openllet runs: 47308.984 ms
+
+Coverage buckets by construct set:
+  (no exercised buckets)
