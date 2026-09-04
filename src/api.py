@@ -6,7 +6,12 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set
 from rdflib import Graph, URIRef
 from rdflib.term import Identifier
 
-from .ontology_parse import load_rdflib_graph
+from .ontology_parse import (
+    attach_fastkg_native_store_if_available,
+    canonicalize_rdf_literals,
+    load_data_graph,
+    load_rdflib_graph,
+)
 from .oracle_compare import (
     EngineQueryResult,
     apply_engine_profile,
@@ -62,6 +67,7 @@ class TensorKG:
         threshold: float = 0.999,
         include_literals: Optional[bool] = None,
         include_type_edges: bool = False,
+        data_loader: str = "auto",
     ) -> None:
         self.profile = normalize_engine_profile_name(profile)
         self.mode = normalize_engine_mode_name(mode)
@@ -69,13 +75,14 @@ class TensorKG:
         self.threshold = threshold
         self.include_literals = include_literals
         self.include_type_edges = include_type_edges
+        self.data_loader = data_loader
         self.schema_graph: Optional[Graph] = None
         self.data_graph: Optional[Graph] = None
         self.target_specs: List[str] = []
 
     def load_graphs(self, *, schema_graph: Graph, data_graph: Graph) -> "TensorKG":
-        self.schema_graph = schema_graph
-        self.data_graph = data_graph
+        self.schema_graph = canonicalize_rdf_literals(schema_graph)
+        self.data_graph = canonicalize_rdf_literals(data_graph)
         return self
 
     def load_files(
@@ -87,7 +94,13 @@ class TensorKG:
         schema_list = [schema_paths] if isinstance(schema_paths, str) else list(schema_paths)
         data_list = [data_paths] if isinstance(data_paths, str) else list(data_paths)
         self.schema_graph = load_rdflib_graph(schema_list)
-        self.data_graph = load_rdflib_graph(data_list)
+        self.data_graph = load_data_graph(data_list, data_loader=self.data_loader)
+        attach_fastkg_native_store_if_available(
+            self.data_graph,
+            schema_paths=schema_list,
+            data_paths=data_list,
+            data_loader=self.data_loader,
+        )
         return self
 
     def set_targets(self, targets: Iterable[str | URIRef]) -> "TensorKG":

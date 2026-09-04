@@ -1,0 +1,15 @@
+@prefix ex: <http://example.org/native-target-role#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:p a owl:ObjectProperty ; rdfs:subPropertyOf ex:superP .
+ex:q a owl:ObjectProperty .
+ex:r a owl:ObjectProperty ; owl:propertyChainAxiom ( ex:p ex:q ) .
+ex:inverseR a owl:ObjectProperty ; owl:inverseOf ex:r .
+ex:Target a owl:Class ;
+    owl:equivalentClass [
+        a owl:Restriction ;
+        owl:onProperty ex:inverseR ;
+        owl:someValuesFrom ex:Goal
+    ] .
+ex:Goal a owl:Class .

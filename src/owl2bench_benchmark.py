@@ -23,7 +23,7 @@ from .oracle_compare import (
     run_owlrl_queries,
     validate_elk_backend,
 )
-from .ontology_parse import load_rdflib_graph
+from .ontology_parse import attach_fastkg_native_store_if_available, load_data_graph, load_rdflib_graph
 
 
 def _merge_graphs(*graphs: Graph) -> Graph:
@@ -88,6 +88,7 @@ def run_owl2bench_benchmark(
     show_timing_breakdown: bool = False,
     graph_load_cache: str = "on",
     graph_load_cache_dir: Optional[str] = None,
+    data_loader: str = "auto",
     super_dag: str = "auto",
     verbose: bool = False,
 ) -> None:
@@ -108,10 +109,12 @@ def run_owl2bench_benchmark(
         cache_mode=graph_load_cache,
         cache_dir=graph_load_cache_dir,
     )
-    data_graph = load_rdflib_graph(
-        data_paths,
-        cache_mode=graph_load_cache,
-        cache_dir=graph_load_cache_dir,
+    data_graph = load_data_graph(data_paths, data_loader=data_loader)
+    attach_fastkg_native_store_if_available(
+        data_graph,
+        schema_paths=schema_paths,
+        data_paths=data_paths,
+        data_loader=data_loader,
     )
     ontology_graph = _merge_graphs(schema_graph, data_graph)
 
@@ -301,6 +304,7 @@ def main() -> None:
         default=["data\\owl2bench\\OWL2EL-1.owl"],
         help="Instance data RDF files.",
     )
+    parser.add_argument("--data-loader", choices=["auto", "fastkg", "rdflib"], default="auto")
     parser.add_argument(
         "--target-class",
         nargs="+",
@@ -558,6 +562,7 @@ def main() -> None:
         show_timing_breakdown=args.show_timing_breakdown,
         graph_load_cache=args.graph_load_cache,
         graph_load_cache_dir=args.graph_load_cache_dir,
+        data_loader=args.data_loader,
         super_dag=args.super_dag,
         verbose=args.verbose,
     )

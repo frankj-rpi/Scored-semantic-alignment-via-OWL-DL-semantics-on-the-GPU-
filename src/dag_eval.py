@@ -64,7 +64,18 @@ def eval_dag_score_matrix(
     scores = torch.zeros((num_nodes, num_constraints), device=device)
     segment_layout_cache = graph.segment_layout_cache
     sameas_canonical_node_idx = graph.sameas_canonical_node_idx
-    different_from_pairs = graph.different_from_pairs or frozenset()
+    different_from_pair_codes = graph.different_from_pair_codes
+    if different_from_pair_codes is None:
+        # Compatibility for older callers.  New KGraphs construct this once
+        # during lowering, then ``prepare_kgraph_for_device`` transfers it.
+        pairs = graph.different_from_pairs or frozenset()
+        different_from_pair_codes = torch.tensor(
+            sorted(left * num_nodes + right for left, right in pairs),
+            dtype=torch.long,
+            device=device,
+        ) if pairs else torch.empty((0,), dtype=torch.long, device=device)
+    else:
+        different_from_pair_codes = different_from_pair_codes.to(device)
     assume_unique_names = graph.unique_name_assumption_for_cardinality
 
     def oriented_edges(
@@ -168,40 +179,43 @@ def eval_dag_score_matrix(
         if reduce_index.numel() == 0:
             return torch.zeros((num_nodes,), dtype=torch.float32, device=device)
 
-        reduce_cpu = reduce_index.detach().cpu().tolist()
-        next_cpu = next_nodes.detach().cpu().tolist()
-        score_cpu = edge_scores.detach().cpu().tolist()
-        canonical_cpu = sameas_canonical_node_idx.detach().cpu().tolist()
-
-        grouped: list[dict[int, float]] = [dict() for _ in range(num_nodes)]
-        for src_idx, dst_idx, raw_score in zip(reduce_cpu, next_cpu, score_cpu):
-            score = float(raw_score)
-            if score <= 0.0:
-                continue
-            canonical_idx = int(canonical_cpu[dst_idx]) if sameas_canonical_node_idx is not None else int(dst_idx)
-            existing = grouped[src_idx].get(canonical_idx)
-            if existing is None or score > existing:
-                grouped[src_idx][canonical_idx] = score
-
-        out = torch.zeros((num_nodes,), dtype=torch.float32, device=device)
-        for src_idx, rep_scores in enumerate(grouped):
-            if len(rep_scores) < k:
-                continue
-            sorted_candidates = sorted(rep_scores.items(), key=lambda item: item[1], reverse=True)
-            selected: list[int] = []
-            selected_score = 1.0
-            for rep_idx, score in sorted_candidates:
-                is_compatible = assume_unique_names or all(
-                    ((rep_idx, other) if rep_idx < other else (other, rep_idx)) in different_from_pairs
-                    for other in selected
-                )
-                if is_compatible:
-                    selected.append(rep_idx)
-                    selected_score = min(selected_score, float(score))
-                    if len(selected) >= k:
-                        out[src_idx] = selected_score
-                        break
-        return out
+        candidates = (
+            sameas_canonical_node_idx[next_nodes]
+            if sameas_canonical_node_idx is not None
+            else next_nodes
+        )
+        selected = torch.full((num_nodes, k), -1, dtype=torch.long, device=device)
+        selected_scores = torch.ones((num_nodes,), dtype=edge_scores.dtype, device=device)
+        available = edge_scores > 0
+        for slot in range(k):
+            compatible = available.clone()
+            if not assume_unique_names:
+                if different_from_pair_codes.numel() == 0:
+                    compatible.zero_()
+                    continue
+                for earlier in range(slot):
+                    prior = selected[reduce_index, earlier]
+                    left, right = torch.minimum(candidates, prior), torch.maximum(candidates, prior)
+                    codes = left * num_nodes + right
+                    positions = torch.searchsorted(different_from_pair_codes, codes)
+                    certified = (
+                        (prior >= 0)
+                        & (positions < different_from_pair_codes.numel())
+                    )
+                    safe_positions = positions.clamp(max=different_from_pair_codes.numel() - 1)
+                    certified &= different_from_pair_codes[safe_positions] == codes
+                    compatible &= certified
+            masked_scores = torch.where(compatible, edge_scores, torch.full_like(edge_scores, -float("inf")))
+            best = torch.full((num_nodes,), -float("inf"), dtype=edge_scores.dtype, device=device)
+            best.scatter_reduce_(0, reduce_index, masked_scores, reduce="amax", include_self=True)
+            matching = compatible & (masked_scores == best[reduce_index])
+            choice = torch.full((num_nodes,), num_nodes, dtype=torch.long, device=device)
+            choice.scatter_reduce_(0, reduce_index[matching], candidates[matching], reduce="amin", include_self=True)
+            found = torch.isfinite(best)
+            selected[found, slot] = choice[found]
+            selected_scores = torch.where(found, torch.minimum(selected_scores, best), selected_scores)
+            available &= candidates != choice[reduce_index]
+        return torch.where(selected[:, k - 1] >= 0, selected_scores, torch.zeros_like(selected_scores))
 
     for layer in dag.layers:
         for node_idx in layer:

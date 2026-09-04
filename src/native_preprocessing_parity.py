@@ -1,0 +1,641 @@
+"""Pass-level rdflib/native ABox parity helpers.
+
+The comparison is deliberately over RDF terms, rather than native IDs.  It is
+therefore a stable boundary check for every preprocessing pass while the native
+store retains its own compact, implementation-specific vocabulary.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from copy import deepcopy
+from dataclasses import dataclass
+
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.compare import isomorphic
+from rdflib.namespace import OWL, RDF, RDFS
+
+from .rdf_adapter import NativeABoxAdapter
+from .native_rdf_store import _DECLARATION_TYPES, _SCHEMA_PREDICATES
+
+
+@dataclass(frozen=True)
+class SameAsComponentReport:
+    """Compact equality diagnostic which never materializes the closure."""
+    asserted_edges: int
+    nontrivial_components: int
+    largest_component: int
+    implied_sameas_edges: int
+    propagated_type_upper_bound: int
+    propagated_edge_upper_bound: int
+
+
+@dataclass(frozen=True)
+class NativeLoweringMatrixReport:
+    """Result of the supported native-lowering acceptance matrix."""
+    profiles: tuple[str, ...]
+    native_profiles: tuple[str, ...]
+
+def rdflib_abox_assertions(graph: Graph) -> set[tuple]:
+    return {(s, p, o) for s, p, o in graph
+            if p not in _SCHEMA_PREDICATES and not (p == RDF.type and o in _DECLARATION_TYPES)}
+
+
+def native_abox_assertions(native_abox) -> set[tuple]:
+    adapter = NativeABoxAdapter(native_abox)
+    edges = adapter.edge_triples()
+    return {(s, RDF.type, c) for s, c in adapter.type_pairs()} | set(zip(edges.subjects, edges.predicates, edges.objects))
+
+
+def assertions_graph(assertions: set[tuple]) -> Graph:
+    graph = Graph()
+    for triple in assertions:
+        graph.add(triple)
+    return graph
+
+
+def _assertion_sets_match(expected: set[tuple], actual: set[tuple]) -> bool:
+    """Use exact equality whenever RDF bnode alpha-renaming is irrelevant."""
+    contains_bnode = any(
+        isinstance(term, BNode)
+        for triple in expected | actual
+        for term in triple
+    )
+    return expected == actual if not contains_bnode else isomorphic(
+        assertions_graph(expected), assertions_graph(actual)
+    )
+
+
+def _without_bnode_assertions(assertions: set[tuple]) -> set[tuple]:
+    """Keep the hierarchy checkpoint linear despite parser-local bnode IDs.
+
+    Negative-property assertion records require a separate negative-helper
+    path and cannot take the native hierarchy fast path.  Their bnode-shaped
+    records are therefore intentionally outside this static hierarchy check.
+    """
+    return {
+        triple for triple in assertions
+        if not any(isinstance(term, BNode) for term in triple)
+    }
+
+
+def assert_initial_abox_parity(graph: Graph, native_abox) -> None:
+    expected, actual = rdflib_abox_assertions(graph), native_abox_assertions(native_abox)
+    # A parser is free to mint different blank-node identifiers.  The role
+    # view must therefore agree modulo bnode renaming, not by Python identity.
+    if not _assertion_sets_match(expected, actual):
+        missing = sorted(expected - actual, key=repr)
+        extra = sorted(actual - expected, key=repr)
+        def preview(rows: list[tuple]) -> str:
+            return "; ".join(repr(row) for row in rows[:3]) or "none"
+        raise AssertionError(
+            "initial ABox parity failed: "
+            f"rdflib-only={len(missing)} ({preview(missing)}); "
+            f"native-only={len(extra)} ({preview(extra)})"
+        )
+
+
+def assert_combined_file_initial_parity(schema_paths, data_paths) -> None:
+    """Parse a schema+ABox once natively and validate its logical ABox view.
+
+    This is intentionally the first checkpoint in the pass-by-pass harness:
+    later mismatches can only be attributed to preprocessing, not parsing,
+    provenance, term conversion, or schema/ABox role selection.
+    """
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import load_rdflib_graph
+
+    paths = [*schema_paths, *data_paths]
+    reference = load_rdflib_graph(paths)
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    assert_initial_abox_parity(reference, native_view)
+
+
+def assert_explicit_sameas_parity(graph: Graph, native_abox) -> None:
+    """Compare the explicit-``owl:sameAs`` closure at a pass boundary.
+
+    Singleton nominal and ``hasKey`` equality sources deliberately remain out
+    of this checkpoint: they require compiled TBox information and will get
+    their own named checkpoint.  This makes a failure here unambiguously an
+    equality-edge propagation bug.
+    """
+    from .ontology_parse import _copy_graph, _materialize_sameas_closure_in_place
+
+    expected = _copy_graph(assertions_graph(rdflib_abox_assertions(graph)))
+    _materialize_sameas_closure_in_place(
+        expected,
+        ontology_graph=expected,
+        singleton_nominals={},
+        has_key_axioms={},
+    )
+    actual_abox = deepcopy(native_abox)
+    NativeABoxAdapter(actual_abox).materialize_sameas()
+    actual = assertions_graph(native_abox_assertions(actual_abox))
+    if not _assertion_sets_match(set(expected), set(actual)):
+        raise AssertionError(
+            "explicit owl:sameAs parity failed: "
+            f"rdflib assertions={len(expected)}, native assertions={len(actual)}"
+        )
+
+
+def assert_combined_file_explicit_sameas_parity(schema_paths, data_paths) -> None:
+    """Run the explicit equality checkpoint after combined-file role filtering."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import load_rdflib_graph
+
+    paths = [*schema_paths, *data_paths]
+    reference = load_rdflib_graph(paths)
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    assert_explicit_sameas_parity(reference, native_view)
+
+
+def _sameas_components(assertions: set[tuple]) -> tuple[set[frozenset], SameAsComponentReport]:
+    """Return non-singleton components and conservative closure work bounds."""
+    parent: dict[object, object] = {}
+
+    def find(term):
+        parent.setdefault(term, term)
+        while parent[term] != term:
+            parent[term] = parent[parent[term]]
+            term = parent[term]
+        return term
+
+    def union(left, right) -> None:
+        left, right = find(left), find(right)
+        if left != right:
+            parent[right] = left
+
+    sameas_edges = 0
+    for subject, predicate, obj in assertions:
+        if predicate == OWL.sameAs and not isinstance(subject, Literal) and not isinstance(obj, Literal):
+            union(subject, obj)
+            sameas_edges += 1
+    grouped: dict[object, set[object]] = defaultdict(set)
+    for term in parent:
+        grouped[find(term)].add(term)
+    components = {frozenset(members) for members in grouped.values() if len(members) > 1}
+
+    types_by_subject: dict[object, set[object]] = defaultdict(set)
+    outgoing_by_subject: dict[object, set[tuple[object, object]]] = defaultdict(set)
+    incoming_by_object: dict[object, set[tuple[object, object]]] = defaultdict(set)
+    for subject, predicate, obj in assertions:
+        if predicate == RDF.type:
+            types_by_subject[subject].add(obj)
+        elif predicate != OWL.sameAs:
+            outgoing_by_subject[subject].add((predicate, obj))
+            incoming_by_object[obj].add((subject, predicate))
+    type_bound = edge_bound = 0
+    for members in components:
+        size = len(members)
+        type_bound += size * len(set().union(*(types_by_subject[member] for member in members)))
+        # Each side of an ordinary edge can expand independently; this is an
+        # upper bound, not a request to construct all those triples.
+        edge_bound += size * len(set().union(*(outgoing_by_subject[member] for member in members)))
+        edge_bound += size * len(set().union(*(incoming_by_object[member] for member in members)))
+    return components, SameAsComponentReport(
+        asserted_edges=sameas_edges,
+        nontrivial_components=len(components),
+        largest_component=max((len(component) for component in components), default=0),
+        implied_sameas_edges=sum(len(component) * (len(component) - 1) for component in components),
+        propagated_type_upper_bound=type_bound,
+        propagated_edge_upper_bound=edge_bound,
+    )
+
+
+def assert_explicit_sameas_component_parity(graph: Graph, native_abox) -> SameAsComponentReport:
+    """Validate equality discovery and report its bounded downstream impact.
+
+    Unlike :func:`assert_explicit_sameas_parity`, this stays linear in the
+    input assertions plus the size of the equality components.  It is the
+    appropriate OWL2Bench-scale diagnostic.
+    """
+    expected_components, expected_report = _sameas_components(rdflib_abox_assertions(graph))
+    actual_components, actual_report = _sameas_components(native_abox_assertions(native_abox))
+    if expected_components != actual_components:
+        missing = sorted(expected_components - actual_components, key=lambda component: tuple(sorted(map(str, component))))
+        extra = sorted(actual_components - expected_components, key=lambda component: tuple(sorted(map(str, component))))
+        raise AssertionError(
+            "explicit owl:sameAs component parity failed: "
+            f"rdflib-only-components={len(missing)}, native-only-components={len(extra)}"
+        )
+    if expected_report != actual_report:
+        raise AssertionError(f"sameAs component impact differs: rdflib={expected_report}, native={actual_report}")
+    return actual_report
+
+
+def assert_combined_file_sameas_component_parity(schema_paths, data_paths) -> SameAsComponentReport:
+    """Run the linear equality diagnostic for a combined native RDF store."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import load_rdflib_graph
+
+    paths = [*schema_paths, *data_paths]
+    reference = load_rdflib_graph(paths)
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    return assert_explicit_sameas_component_parity(reference, native_view)
+
+
+def assert_hierarchy_parity(schema_graph: Graph, abox_graph: Graph, native_abox) -> None:
+    """Compare the static class/property hierarchy preprocessing pass.
+
+    Domain/range, equality, reflexivity, and target-role materialization are
+    intentionally excluded.  A failure is consequently localized to the two
+    closed maps consumed by the fastkg native hierarchy path.
+    """
+    from .ontology_parse import (
+        _copy_graph,
+        _align_source_native_abox_vocabulary,
+        _materialize_hierarchy_closure_in_place,
+        _materialize_native_abox_hierarchy,
+        build_reasoning_build_cache,
+    )
+
+    cache = build_reasoning_build_cache(schema_graph)
+    expected = _copy_graph(assertions_graph(rdflib_abox_assertions(abox_graph)))
+    _materialize_hierarchy_closure_in_place(
+        expected,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    aligned_abox = _align_source_native_abox_vocabulary(
+        deepcopy(native_abox),
+        schema_property_terms=cache.schema_property_terms,
+        schema_class_terms=cache.schema_class_terms,
+        schema_datatype_terms=cache.schema_datatype_terms,
+    )
+    actual_abox = _materialize_native_abox_hierarchy(
+        aligned_abox,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    actual = assertions_graph(native_abox_assertions(actual_abox))
+    expected_assertions = _without_bnode_assertions(set(expected))
+    actual_assertions = _without_bnode_assertions(set(actual))
+    if not _assertion_sets_match(expected_assertions, actual_assertions):
+        raise AssertionError(
+            "hierarchy parity failed: "
+            f"rdflib-only={len(expected_assertions - actual_assertions)}, "
+            f"native-only={len(actual_assertions - expected_assertions)}"
+        )
+
+
+def assert_combined_file_hierarchy_parity(schema_paths, data_paths) -> None:
+    """Run the static hierarchy checkpoint for a combined native RDF store."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import load_rdflib_graph
+
+    paths = [*schema_paths, *data_paths]
+    schema = load_rdflib_graph(schema_paths)
+    reference = load_rdflib_graph(paths)
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    assert_hierarchy_parity(schema, reference, native_view)
+
+
+def assert_domain_range_parity(
+    schema_graph: Graph,
+    abox_graph: Graph,
+    native_abox,
+    *,
+    consequence_mode: str,
+) -> None:
+    """Compare hierarchy → domain/range → class-hierarchy preprocessing.
+
+    ``atomic`` and ``horn`` select the exact cached schema consequence maps
+    used by the existing rdflib pass.  Reapplying hierarchy to all native type
+    assertions is equivalent to seeding only newly-added domain/range types,
+    while keeping this checkpoint compact and declarative.
+    """
+    from .ontology_parse import (
+        _align_source_native_abox_vocabulary,
+        _copy_graph,
+        _materialize_domain_range_closure_in_place,
+        _materialize_hierarchy_closure_in_place,
+        _materialize_native_abox_hierarchy,
+        build_reasoning_build_cache,
+    )
+
+    cache = build_reasoning_build_cache(schema_graph)
+    maps = {
+        "atomic": (cache.atomic_domain_consequents, cache.atomic_range_consequents),
+        "horn": (cache.horn_domain_consequents, cache.horn_range_consequents),
+    }
+    try:
+        domains, ranges = maps[consequence_mode]
+    except KeyError as exc:
+        raise ValueError("consequence_mode must be 'atomic' or 'horn'") from exc
+
+    expected = _copy_graph(assertions_graph(rdflib_abox_assertions(abox_graph)))
+    _materialize_hierarchy_closure_in_place(
+        expected,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    _materialize_domain_range_closure_in_place(
+        expected,
+        domain_consequents=domains,
+        range_consequents=ranges,
+    )
+    _materialize_hierarchy_closure_in_place(
+        expected,
+        subclass_supers=cache.preprocessing_class_supers,
+    )
+
+    aligned = _align_source_native_abox_vocabulary(
+        deepcopy(native_abox),
+        schema_property_terms=cache.schema_property_terms,
+        schema_class_terms=cache.schema_class_terms,
+        schema_datatype_terms=cache.schema_datatype_terms,
+    )
+    actual_abox = _materialize_native_abox_hierarchy(
+        aligned,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    NativeABoxAdapter(actual_abox).materialize_domain_range(domains=domains, ranges=ranges)
+    actual_abox = _materialize_native_abox_hierarchy(
+        actual_abox,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers={},
+    )
+    expected_assertions = _without_bnode_assertions(set(expected))
+    actual_assertions = _without_bnode_assertions(native_abox_assertions(actual_abox))
+    if not _assertion_sets_match(expected_assertions, actual_assertions):
+        raise AssertionError(
+            f"{consequence_mode} domain/range parity failed: "
+            f"rdflib-only={len(expected_assertions - actual_assertions)}, "
+            f"native-only={len(actual_assertions - expected_assertions)}"
+        )
+
+
+def assert_combined_file_domain_range_parity(schema_paths, data_paths, *, consequence_mode: str) -> None:
+    """Run one domain/range checkpoint against a combined native RDF store."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import load_rdflib_graph
+
+    paths = [*schema_paths, *data_paths]
+    schema = load_rdflib_graph(schema_paths)
+    reference = load_rdflib_graph(paths)
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    assert_domain_range_parity(schema, reference, native_view, consequence_mode=consequence_mode)
+
+
+def _kgraph_semantics(kg, mapping) -> tuple[set[tuple], dict[Literal, tuple[object | None, float | None]]]:
+    """Decode CSR/type tensors to RDF terms for index-independent comparison."""
+    assertions: set[tuple] = set()
+    for node_idx, class_idx in kg.node_types.nonzero(as_tuple=False).tolist():
+        triple = (mapping.node_terms[node_idx], RDF.type, mapping.class_terms[class_idx])
+        if not any(isinstance(term, BNode) for term in triple):
+            assertions.add(triple)
+    for prop_idx, (offsets, neighbors) in enumerate(zip(kg.offsets_p, kg.neighbors_p)):
+        offsets_list, neighbors_list = offsets.tolist(), neighbors.tolist()
+        for source_idx in range(kg.num_nodes):
+            for edge_idx in range(offsets_list[source_idx], offsets_list[source_idx + 1]):
+                triple = (mapping.node_terms[source_idx], mapping.prop_terms[prop_idx], mapping.node_terms[neighbors_list[edge_idx]])
+                if not any(isinstance(term, BNode) for term in triple):
+                    assertions.add(triple)
+    literal_metadata: dict[Literal, tuple[object | None, float | None]] = {}
+    for node_idx, term in enumerate(mapping.node_terms):
+        if not isinstance(term, Literal):
+            continue
+        datatype_idx = int(kg.literal_datatype_idx[node_idx])
+        # A global-ID native store can retain inert schema-only literal nodes.
+        # They have no assertion row or literal metadata and are outside the
+        # logical ABox semantics being compared here.
+        if datatype_idx < 0:
+            continue
+        datatype = mapping.datatype_terms[datatype_idx] if datatype_idx >= 0 else None
+        numeric = float(kg.literal_numeric_value[node_idx])
+        literal_metadata[term] = (datatype, None if numeric != numeric else numeric)
+    return assertions, literal_metadata
+
+
+def assert_kgraph_lowering_parity(expected_abox, actual_abox) -> None:
+    """Validate type matrix, property CSR, and literal tensor metadata."""
+    from .ontology_parse import native_abox_to_kgraph
+
+    expected_kg = native_abox_to_kgraph(expected_abox)
+    actual_kg = native_abox_to_kgraph(actual_abox)
+    expected_assertions, expected_literals = _kgraph_semantics(expected_kg, expected_abox.mapping)
+    actual_assertions, actual_literals = _kgraph_semantics(actual_kg, actual_abox.mapping)
+    # RDFLib's hierarchy preprocessor expands owl:AllDifferent into explicit
+    # owl:differentFrom edges.  Native lowering keeps the same semantic pairs
+    # in KGraph's dedicated cardinality field instead of duplicating edges.
+    expected_assertions = {triple for triple in expected_assertions if triple[1] != OWL.differentFrom}
+    actual_assertions = {triple for triple in actual_assertions if triple[1] != OWL.differentFrom}
+    if expected_assertions != actual_assertions:
+        raise AssertionError(
+            "KGraph lowering assertion parity failed: "
+            f"rdflib-only={len(expected_assertions - actual_assertions)}, "
+            f"native-only={len(actual_assertions - expected_assertions)}"
+        )
+    if expected_literals != actual_literals:
+        raise AssertionError(
+            "KGraph literal metadata parity failed: "
+            f"rdflib-only={len(expected_literals.items() - actual_literals.items())}, "
+            f"native-only={len(actual_literals.items() - expected_literals.items())}"
+        )
+    def different_pairs(kg, mapping):
+        return {
+            (mapping.node_terms[left], mapping.node_terms[right])
+            for left, right in (kg.different_from_pairs or ())
+        }
+    if different_pairs(expected_kg, expected_abox.mapping) != different_pairs(actual_kg, actual_abox.mapping):
+        raise AssertionError("KGraph differentFrom-pair parity failed")
+
+
+def assert_owl2bench_native_lowering_matrix(
+    schema_paths,
+    data_paths,
+    *,
+    target_class: str = "http://benchmark/OWL2Bench#Student",
+) -> NativeLoweringMatrixReport:
+    """Acceptance matrix for each independently supported native EL pass.
+
+    Profiles intentionally enable one native preprocessing family at a time:
+    this tests every supported lowering kernel without silently treating an
+    unsupported multi-pass composition as part of the native contract.
+    """
+    from .ontology_parse import (
+        attach_fastkg_native_store_if_available,
+        build_reasoning_dataset_from_graphs,
+        load_data_graph,
+        load_rdflib_graph,
+    )
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    schema_graph = load_rdflib_graph(schema_list)
+    reference_data_graph = load_data_graph(data_list, data_loader="rdflib")
+    native_data_graph = load_data_graph(data_list, data_loader="fastkg")
+    attach_fastkg_native_store_if_available(
+        native_data_graph,
+        schema_paths=schema_list,
+        data_paths=data_list,
+        data_loader="fastkg",
+    )
+    base = dict(
+        materialize_hierarchy=False,
+        materialize_atomic_domain_range=False,
+        materialize_horn_safe_domain_range=False,
+        materialize_sameas=False,
+        materialize_haskey_equality=False,
+        materialize_reflexive_properties=False,
+        materialize_target_roles=False,
+    )
+    profiles = {
+        "base": {},
+        "hierarchy": {"materialize_hierarchy": True},
+        "atomic_domain_range": {"materialize_atomic_domain_range": True},
+        "horn_domain_range": {"materialize_horn_safe_domain_range": True},
+        "sameas": {"materialize_sameas": True},
+        "reflexive": {"materialize_reflexive_properties": True},
+        "target_roles": {"materialize_target_roles": True, "target_classes": [URIRef(target_class)]},
+    }
+    passed: list[str] = []
+    for name, overrides in profiles.items():
+        options = {**base, **overrides}
+        reference = build_reasoning_dataset_from_graphs(
+            schema_graph=schema_graph,
+            data_graph=reference_data_graph,
+            **options,
+        )
+        native = build_reasoning_dataset_from_graphs(
+            schema_graph=schema_graph,
+            data_graph=native_data_graph,
+            **options,
+        )
+        if not native.preprocessing_timings.used_native_abox_lowering:
+            raise AssertionError(
+                f"OWL2Bench native matrix profile {name!r} fell back: "
+                + "; ".join(native.preprocessing_timings.native_abox_fallback_reasons)
+            )
+        try:
+            assert_kgraph_lowering_parity(reference.native_abox, native.native_abox)
+        except AssertionError as exc:
+            raise AssertionError(f"OWL2Bench native matrix profile {name!r}: {exc}") from exc
+        passed.append(name)
+    return NativeLoweringMatrixReport(tuple(profiles), tuple(passed))
+
+
+def assert_combined_file_kgraph_lowering_parity(schema_paths, data_paths) -> None:
+    """Check the production-aligned hierarchy path through final KGraph CSR lowering."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import (
+        _align_source_native_abox_vocabulary,
+        _copy_graph,
+        _materialize_hierarchy_closure_in_place,
+        _materialize_native_abox_hierarchy,
+        aggregate_rdflib_graphs,
+        build_reasoning_build_cache,
+        load_rdflib_graph,
+        rdflib_graph_to_native_abox,
+    )
+
+    paths = [*schema_paths, *data_paths]
+    schema = load_rdflib_graph(schema_paths)
+    cache = build_reasoning_build_cache(schema)
+    reference = _copy_graph(assertions_graph(rdflib_abox_assertions(load_rdflib_graph(paths))))
+    _materialize_hierarchy_closure_in_place(
+        reference,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    expected_abox = rdflib_graph_to_native_abox(
+        reference,
+        vocab_graph=aggregate_rdflib_graphs((schema, reference)),
+        vocab_source=aggregate_rdflib_graphs((schema, reference)),
+        include_negative_helpers=False,
+        schema_property_terms=cache.schema_property_terms,
+        schema_class_terms=cache.schema_class_terms,
+        schema_datatype_terms=cache.schema_datatype_terms,
+    )
+    native_view = NativeRDFStore.from_fastkg_payload(load_files(paths)).abox_view()
+    actual_abox = _align_source_native_abox_vocabulary(
+        native_view,
+        schema_property_terms=cache.schema_property_terms,
+        schema_class_terms=cache.schema_class_terms,
+        schema_datatype_terms=cache.schema_datatype_terms,
+    )
+    actual_abox = _materialize_native_abox_hierarchy(
+        actual_abox,
+        subclass_supers=cache.preprocessing_class_supers,
+        subproperty_supers=cache.subproperty_supers,
+    )
+    assert_kgraph_lowering_parity(expected_abox, actual_abox)
+
+
+def assert_schema_individual_import_parity(schema_graph: Graph, data_graph: Graph, native_schema_abox, native_data_abox) -> int:
+    """Compare the schema-individual overlay selected for a data ABox."""
+    from .ontology_parse import (
+        _import_referenced_schema_individual_closure,
+        _select_native_schema_individual_closure,
+        build_reasoning_build_cache,
+    )
+
+    cache = build_reasoning_build_cache(schema_graph)
+    _effective, imported = _import_referenced_schema_individual_closure(
+        data_graph,
+        schema_individual_terms=cache.schema_individual_terms,
+        schema_individual_triples_by_subject=cache.schema_individual_triples_by_subject,
+    )
+    selected = _select_native_schema_individual_closure(
+        native_schema_abox,
+        seed_terms=set(native_data_abox.mapping.node_terms),
+        schema_individual_terms=cache.schema_individual_terms,
+        triples_by_subject=cache.schema_individual_triples_by_subject,
+        imported_triples=imported,
+    )
+    # The native selector intentionally keeps only assertions.  Compare it to
+    # the same role-filtered rdflib overlay, rather than raw TBox/list syntax.
+    expected = rdflib_abox_assertions(assertions_graph(set(imported)))
+    actual = native_abox_assertions(selected)
+    if not _assertion_sets_match(expected, actual):
+        raise AssertionError(
+            "schema-individual import parity failed: "
+            f"rdflib-only={len(expected - actual)}, native-only={len(actual - expected)}"
+        )
+    return len(expected)
+
+
+def assert_combined_file_schema_individual_import_parity(schema_paths, data_paths) -> int:
+    """Check global-ID schema imports against the rdflib reference overlay."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import (
+        _import_referenced_schema_individual_closure,
+        build_reasoning_build_cache,
+        load_rdflib_graph,
+    )
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    payload = load_files([*schema_list, *data_list])
+    store = NativeRDFStore.from_fastkg_payload(payload)
+    split = len(schema_list)
+    schema_graph = load_rdflib_graph(schema_list)
+    data_graph = load_rdflib_graph(data_list)
+    cache = build_reasoning_build_cache(schema_graph)
+    _effective, imported = _import_referenced_schema_individual_closure(
+        data_graph,
+        schema_individual_terms=cache.schema_individual_terms,
+        schema_individual_triples_by_subject=cache.schema_individual_triples_by_subject,
+    )
+    overlay = store.mutable_abox_view(range(split, split + len(data_list)))
+    before = native_abox_assertions(overlay.native_abox())
+    seed_node_ids = (
+        store.abox.mapping.node_to_idx[term]
+        for subj, _pred, obj in data_graph
+        for term in (subj, obj)
+        if term in store.abox.mapping.node_to_idx
+    )
+    overlay.add_schema_individual_closure(range(split), seed_node_ids=seed_node_ids)
+    actual = native_abox_assertions(overlay.native_abox()) - before
+    expected = rdflib_abox_assertions(assertions_graph(set(imported)))
+    if not _assertion_sets_match(expected, actual):
+        raise AssertionError(
+            "global-ID schema-individual import parity failed: "
+            f"rdflib-only={len(expected - actual)}, native-only={len(actual - expected)}"
+        )
+    return len(expected)

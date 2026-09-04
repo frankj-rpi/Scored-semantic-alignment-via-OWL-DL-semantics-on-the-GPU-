@@ -19,6 +19,7 @@ The two main documentation entry points are:
 - [docs/semantics.md](docs/semantics.md): explains what TensorKG computes, how the engine modes differ, how to interpret scores, which feature families are supported in each profile, and why those support claims are justified. It also includes feature-by-feature notes describing how each construct family is implemented, which toy fixtures or harnesses validate it, and why any support is marked as limited or unsupported.
 - [docs/evaluation.md](docs/evaluation.md): explains how to run the benchmark and validation tooling, where existing result artifacts live in the repository, how correctness is checked across the toy suite, OWL2Bench runs, and random-fragment harnesses, and how to reproduce the main experiment paths.
 - [docs/api.md](docs/api.md): shows the prototype Python API for loading RDFLib graphs, selecting profiles and modes, resolving targets, and running TensorKG directly inside another Python project.
+- [docs/native-rdf-roadmap.md](docs/native-rdf-roadmap.md): tracks the fastkg migration, the ABox-native lowering milestones, and the longer-term plan to make RDFLib optional at runtime.
 
 For implementation-level navigation, see [Repository Layout](#repository-layout) and [Implementation Pointers](#implementation-pointers).
 

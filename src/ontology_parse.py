@@ -440,6 +440,13 @@ class PreprocessingTimings:
     kgraph_negative_helper_elapsed_ms: float = 0.0
     kgraph_literal_feature_elapsed_ms: float = 0.0
     kgraph_adjacency_elapsed_ms: float = 0.0
+    native_abox_alignment_elapsed_ms: float = 0.0
+    native_abox_hierarchy_elapsed_ms: float = 0.0
+    native_abox_domain_range_elapsed_ms: float = 0.0
+    native_abox_reflexive_elapsed_ms: float = 0.0
+    native_abox_target_role_elapsed_ms: float = 0.0
+    used_native_abox_lowering: bool = False
+    native_abox_fallback_reasons: Tuple[str, ...] = ()
     sameas_passes_elapsed_ms: List[float] = field(default_factory=list)
 
     @property
@@ -495,6 +502,8 @@ class MaterializationIterationTiming:
     dag_compile_elapsed_ms: float = 0.0
     dag_eval_elapsed_ms: float = 0.0
     assertion_update_elapsed_ms: float = 0.0
+    native_abox_lowering_all_native: Optional[bool] = None
+    native_abox_fallback_reasons: List[str] = field(default_factory=list)
     sameas_passes_elapsed_ms: List[float] = field(default_factory=list)
 
     @property
@@ -524,6 +533,9 @@ class ReasoningBuildCache:
     transitive_prop_families: Dict[URIRef, Tuple[URIRef, ...]]
     schema_individual_terms: frozenset[Identifier]
     schema_individual_triples_by_subject: Dict[Identifier, Tuple[Tuple[Identifier, Identifier, Identifier], ...]]
+    # Present when the schema was loaded through fastkg.  The TBox still uses
+    # ``schema_graph``; this sidecar is exclusively for native ABox closure.
+    schema_native_abox: Optional[NativeABox] = None
 
 
 LiteralKeySignature = Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...]
@@ -857,6 +869,7 @@ def _try_reuse_kgraph_with_updated_types(
         transitive_prop_families=previous_kg.transitive_prop_families,
         sameas_canonical_node_idx=previous_kg.sameas_canonical_node_idx,
         different_from_pairs=previous_kg.different_from_pairs,
+        different_from_pair_codes=previous_kg.different_from_pair_codes,
         unique_name_assumption_for_cardinality=previous_kg.unique_name_assumption_for_cardinality,
     )
 
@@ -992,6 +1005,7 @@ def _dataset_with_updated_native_types(
         transitive_prop_families=dataset.kg.transitive_prop_families,
         sameas_canonical_node_idx=dataset.kg.sameas_canonical_node_idx,
         different_from_pairs=dataset.kg.different_from_pairs,
+        different_from_pair_codes=dataset.kg.different_from_pair_codes,
         unique_name_assumption_for_cardinality=dataset.kg.unique_name_assumption_for_cardinality,
     )
     return ReasoningDataset(
@@ -1038,6 +1052,7 @@ def _dataset_with_updated_native_type_indices(
         transitive_prop_families=dataset.kg.transitive_prop_families,
         sameas_canonical_node_idx=dataset.kg.sameas_canonical_node_idx,
         different_from_pairs=dataset.kg.different_from_pairs,
+        different_from_pair_codes=dataset.kg.different_from_pair_codes,
         unique_name_assumption_for_cardinality=dataset.kg.unique_name_assumption_for_cardinality,
     )
     return ReasoningDataset(
@@ -1148,6 +1163,7 @@ def _try_reuse_kgraph_with_existing_mapping(
         transitive_prop_families=previous_kg.transitive_prop_families,
         sameas_canonical_node_idx=previous_kg.sameas_canonical_node_idx,
         different_from_pairs=previous_kg.different_from_pairs,
+        different_from_pair_codes=previous_kg.different_from_pair_codes,
         unique_name_assumption_for_cardinality=previous_kg.unique_name_assumption_for_cardinality,
     )
 
@@ -1486,6 +1502,13 @@ def _accumulate_preprocessing_timings(
     totals.dataset_build_elapsed_ms += preprocessing.dataset_build_elapsed_ms
     if iteration_timing is not None:
         iteration_timing.dataset_refresh_count += 1
+        if iteration_timing.native_abox_lowering_all_native is None:
+            iteration_timing.native_abox_lowering_all_native = preprocessing.used_native_abox_lowering
+        else:
+            iteration_timing.native_abox_lowering_all_native &= preprocessing.used_native_abox_lowering
+        for reason in preprocessing.native_abox_fallback_reasons:
+            if reason not in iteration_timing.native_abox_fallback_reasons:
+                iteration_timing.native_abox_fallback_reasons.append(reason)
         iteration_timing.dataset_build_elapsed_ms += preprocessing.dataset_build_elapsed_ms
         iteration_timing.data_copy_elapsed_ms += preprocessing.data_copy_elapsed_ms
         iteration_timing.ontology_merge_elapsed_ms += preprocessing.ontology_merge_elapsed_ms
@@ -1626,7 +1649,9 @@ def _scan_graph_build_cache(
         if isinstance(obj, literal_type):
             if include_literals_local:
                 node_terms_add(obj)
-                if isinstance(obj.datatype, uri_ref_type):
+                if obj.language is not None:
+                    datatype_terms_add(RDF.langString)
+                elif isinstance(obj.datatype, uri_ref_type):
                     datatype_terms_add(obj.datatype)
                 edge_src_append(subj)
                 edge_prop_append(pred)
@@ -1818,10 +1843,34 @@ def _import_referenced_schema_individual_closure(
     if not imported_triples:
         return data_graph, ()
 
+    # Schema individuals are allowed to be punned, so their raw subject rows
+    # can include class/property syntax.  The imported overlay is an ABox
+    # overlay, not a copy of that TBox syntax.
+    schema_predicates = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.equivalentProperty, OWL.disjointWith, OWL.propertyDisjointWith, OWL.inverseOf, OWL.propertyChainAxiom, OWL.intersectionOf, OWL.unionOf, OWL.complementOf, OWL.oneOf, OWL.onProperty, OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality, OWL.qualifiedCardinality, OWL.hasSelf, OWL.hasKey, OWL.members, OWL.distinctMembers, RDF.first, RDF.rest, OWL.sourceIndividual, OWL.assertionProperty, OWL.targetIndividual, OWL.targetValue}
+    declaration_types = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion}
+    imported_triples = [
+        triple for triple in imported_triples
+        if triple[1] not in schema_predicates
+        and not (triple[1] == RDF.type and triple[2] in declaration_types)
+    ]
+    if not imported_triples:
+        return data_graph, ()
     overlay_graph = Graph()
     for triple in imported_triples:
         overlay_graph.add(triple)
     return aggregate_rdflib_graphs((data_graph, overlay_graph)), tuple(imported_triples)
+
+
+def _rdflib_abox_assertion_graph(graph: Graph) -> Graph:
+    """Drop schema syntax/declarations before the rdflib KGraph handoff."""
+    schema_predicates = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.equivalentProperty, OWL.disjointWith, OWL.propertyDisjointWith, OWL.inverseOf, OWL.propertyChainAxiom, OWL.intersectionOf, OWL.unionOf, OWL.complementOf, OWL.oneOf, OWL.onProperty, OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality, OWL.qualifiedCardinality, OWL.hasSelf, OWL.hasKey, OWL.members, OWL.distinctMembers, RDF.first, RDF.rest, OWL.sourceIndividual, OWL.assertionProperty, OWL.targetIndividual, OWL.targetValue}
+    declaration_types = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion}
+    filtered = Graph()
+    for subj, pred, obj in graph:
+        if pred in schema_predicates or (pred == RDF.type and obj in declaration_types):
+            continue
+        filtered.add((subj, pred, obj))
+    return filtered
 
 
 def build_reasoning_build_cache(schema_graph: Graph) -> ReasoningBuildCache:
@@ -1899,6 +1948,7 @@ def build_reasoning_build_cache(schema_graph: Graph) -> ReasoningBuildCache:
         transitive_prop_families=transitive_prop_families,
         schema_individual_terms=schema_individual_terms,
         schema_individual_triples_by_subject=schema_individual_triples_by_subject,
+        schema_native_abox=getattr(schema_graph, "_fastkg_native_abox", None),
     )
 
 
@@ -2386,6 +2436,33 @@ def guess_rdf_format(path: str | Path) -> Optional[str]:
     return None
 
 
+def canonicalize_rdf_literals(graph: Graph) -> Graph:
+    """Canonicalize literals to TensorKG's RDF 1.1 term identity.
+
+    Plain strings and explicit ``xsd:string`` values deliberately become the
+    same term.  Language tags are normalized to lowercase; rdflib represents
+    their datatype implicitly as ``rdf:langString``.
+    """
+    normalized = Graph()
+    changed = False
+    for subj, pred, obj in graph:
+        normalized_terms: list[Identifier] = []
+        for term in (subj, pred, obj):
+            if isinstance(term, Literal) and term.language is not None:
+                normalized_terms.append(Literal(str(term), lang=term.language.lower()))
+                changed = changed or term.language != term.language.lower()
+            elif isinstance(term, Literal) and term.datatype is None:
+                normalized_terms.append(Literal(str(term), datatype=XSD.string))
+                # rdflib may consider this equal to the original term; this is
+                # a structural normalization decision, not an equality check.
+                changed = True
+            else:
+                normalized_terms.append(term)
+        normalized_triple = tuple(normalized_terms)
+        normalized.add(normalized_triple)
+    return normalized if changed else graph
+
+
 def load_rdflib_graph(
     paths: str | Path | Sequence[str | Path],
     formats: Optional[Sequence[Optional[str]]] = None,
@@ -2431,17 +2508,142 @@ def load_rdflib_graph(
             with cache_path.open("rb") as handle:
                 cached_graph = pickle.load(handle)
             if isinstance(cached_graph, Graph):
-                return cached_graph
+                return canonicalize_rdf_literals(cached_graph)
 
     graph = Graph()
+    payloads = []
     for path, fmt in zip(path_list, effective_formats):
         graph.parse(path, format=fmt)
+    graph = canonicalize_rdf_literals(graph)
     if normalized_cache_mode != "off":
         temp_path = cache_path.with_suffix(".tmp")
         with temp_path.open("wb") as handle:
             pickle.dump(graph, handle, protocol=pickle.HIGHEST_PROTOCOL)
         temp_path.replace(cache_path)
     return graph
+
+
+def load_fastkg_graph(
+    paths: str | Path | Sequence[str | Path],
+    formats: Optional[Sequence[Optional[str]]] = None,
+) -> Graph:
+    """Load RDF files with optional fastkg, returning the normal rdflib Graph API.
+
+    Raptor2 parses the source; the graph is then reconstructed only because the
+    schema compiler and preprocessing passes currently consume rdflib.Graph.
+    This is intentionally an input-loader swap, not a semantic change.
+    """
+    try:
+        from fastkg import load_file
+    except ImportError as exc:
+        raise ImportError(
+            "data_loader='fastkg' requires the optional fastkg package. "
+            "Install it with 'pip install ./fastkg'."
+        ) from exc
+
+    from .fastkg_bridge import fastkg_payload_to_native_abox, native_abox_to_rdflib_graph
+
+    path_list = _ensure_sequence(paths)
+    if formats is not None and len(formats) != len(path_list):
+        raise ValueError("formats must match the number of input paths.")
+    graph = Graph()
+    payloads = []
+    parser_names = {"xml": "rdfxml", "nt": "ntriples", "n3": "turtle"}
+    for index, path in enumerate(path_list):
+        requested_format = None if formats is None else formats[index]
+        syntax = parser_names.get(requested_format or "", requested_format or "guess")
+        payload = load_file(path, syntax)
+        payloads.append(payload)
+        native_abox = fastkg_payload_to_native_abox(payload)
+        graph += native_abox_to_rdflib_graph(native_abox)
+    graph = canonicalize_rdf_literals(graph)
+    if len(payloads) == 1:
+        graph._fastkg_native_abox = native_abox
+    return graph
+
+
+def load_fastkg_graph_with_payload(
+    paths: str | Path | Sequence[str | Path],
+    formats: Optional[Sequence[Optional[str]]] = None,
+) -> tuple[Graph, Optional[dict]]:
+    """Load with fastkg once; retain a payload for the single-file native path."""
+    try:
+        from fastkg import load_file
+    except ImportError as exc:
+        raise ImportError("data_loader='fastkg' requires the optional fastkg package.") from exc
+    from .fastkg_bridge import fastkg_payload_to_native_abox, native_abox_to_rdflib_graph
+    path_list = _ensure_sequence(paths)
+    if formats is not None and len(formats) != len(path_list):
+        raise ValueError("formats must match the number of input paths.")
+    parser_names = {"xml": "rdfxml", "nt": "ntriples", "n3": "turtle"}
+    graph = Graph()
+    payloads = []
+    for index, path in enumerate(path_list):
+        requested = None if formats is None else formats[index]
+        payload = load_file(path, parser_names.get(requested or "", requested or "guess"))
+        payloads.append(payload)
+        graph += native_abox_to_rdflib_graph(fastkg_payload_to_native_abox(payload))
+    return canonicalize_rdf_literals(graph), (payloads[0] if len(payloads) == 1 else None)
+
+
+def load_data_graph(
+    paths: str | Path | Sequence[str | Path],
+    formats: Optional[Sequence[Optional[str]]] = None,
+    *,
+    data_loader: str = "auto",
+) -> Graph:
+    """Load an ABox, preferring fastkg when it is installed."""
+    normalized_loader = data_loader.strip().lower()
+    if normalized_loader not in {"auto", "fastkg", "rdflib"}:
+        raise ValueError("data_loader must be one of: auto, fastkg, rdflib.")
+    if normalized_loader == "rdflib":
+        return load_rdflib_graph(paths, formats=formats)
+    try:
+        return load_fastkg_graph(paths, formats=formats)
+    except ImportError:
+        if normalized_loader == "fastkg":
+            raise
+        return load_rdflib_graph(paths, formats=formats)
+
+
+def attach_fastkg_combined_native_sidecars(data_graph: Graph, *, schema_paths, data_paths) -> None:
+    """Attach a canonical store plus transitional provenance-filtered sidecars."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    schema_list, data_list = _ensure_sequence(schema_paths), _ensure_sequence(data_paths)
+    payload = load_files(schema_list + data_list)
+    store = NativeRDFStore.from_fastkg_payload(payload)
+    data_graph._fastkg_native_store = store
+    data_graph._fastkg_schema_file_ids = tuple(range(len(schema_list)))
+    data_graph._fastkg_data_file_ids = tuple(range(len(schema_list), len(schema_list) + len(data_list)))
+    native = store.abox
+    split = len(schema_list)
+    data_graph._fastkg_native_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=np.asarray(payload["type_file_ids"]) >= split, edge_mask=np.asarray(payload["edge_file_ids"]) >= split))
+    data_graph._fastkg_native_schema_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=np.asarray(payload["type_file_ids"]) < split, edge_mask=np.asarray(payload["edge_file_ids"]) < split))
+
+
+def attach_fastkg_native_store_if_available(
+    data_graph: Graph,
+    *,
+    schema_paths,
+    data_paths,
+    data_loader: str = "auto",
+) -> bool:
+    """Attach the shared fastkg store, preserving ``auto``'s RDFLib fallback."""
+    loader = data_loader.strip().lower()
+    if loader == "rdflib":
+        return False
+    try:
+        attach_fastkg_combined_native_sidecars(
+            data_graph,
+            schema_paths=schema_paths,
+            data_paths=data_paths,
+        )
+    except ImportError:
+        if loader == "fastkg":
+            raise
+        return False
+    return True
 
 
 def describe_rdflib_graph_load_source(
@@ -5285,6 +5487,134 @@ def materialize_target_role_closure(
     )
 
 
+def materialize_native_target_role_closure(
+    native_abox: NativeABox,
+    ontology_graph: Graph,
+    *,
+    seed_properties: Sequence[URIRef],
+) -> tuple[URIRef, ...]:
+    """Apply targeted RBox saturation using integer property/node indexes."""
+
+    relevant = compute_relevant_role_property_closure(ontology_graph, seed_properties)
+    relevant_set = set(relevant)
+    direct_supers: Dict[URIRef, set[URIRef]] = defaultdict(set)
+    for child, _pred, parent in ontology_graph.triples((None, RDFS.subPropertyOf, None)):
+        if isinstance(child, URIRef) and isinstance(parent, URIRef) and child in relevant_set and parent in relevant_set:
+            direct_supers[child].add(parent)
+    inverses = {
+        prop: {inverse for inverse in inverse_props if inverse in relevant_set}
+        for prop, inverse_props in _collect_inverse_properties(ontology_graph).items()
+        if prop in relevant_set
+    }
+    chains: Dict[URIRef, List[Tuple[URIRef, ...]]] = defaultdict(list)
+    for conclusion, paths in _collect_property_chains(ontology_graph).items():
+        if conclusion in relevant_set:
+            chains[conclusion].extend(path for path in paths if all(prop in relevant_set for prop in path))
+    for prop in _collect_transitive_properties(ontology_graph):
+        if prop in relevant_set:
+            chains[prop].append((prop, prop))
+
+    mapping = native_abox.mapping
+    prop_ids = {prop: mapping.prop_to_idx[prop] for prop in relevant if prop in mapping.prop_to_idx}
+    if not prop_ids:
+        return tuple(relevant)
+    # Compile the RBox once.  The saturation below never converts an integer
+    # assertion back to an RDF term.
+    supers_idx = {
+        prop_ids[child]: {prop_ids[parent] for parent in parents if parent in prop_ids}
+        for child, parents in direct_supers.items() if child in prop_ids
+    }
+    inverses_idx = {
+        prop_ids[prop]: {prop_ids[inverse] for inverse in inverse_props if inverse in prop_ids}
+        for prop, inverse_props in inverses.items() if prop in prop_ids
+    }
+    chains_idx = {
+        prop_ids[conclusion]: [tuple(prop_ids[prop] for prop in chain) for chain in paths if all(prop in prop_ids for prop in chain)]
+        for conclusion, paths in chains.items() if conclusion in prop_ids
+    }
+    active_props = set(prop_ids.values())
+    literal_nodes = np.fromiter(
+        (isinstance(term, Literal) for term in mapping.node_terms), dtype=bool, count=len(mapping.node_terms)
+    )
+    known: dict[int, set[tuple[int, int]]] = {prop: set() for prop in active_props}
+    for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
+        src, prop, dst = int(src), int(prop), int(dst)
+        if prop in known and not literal_nodes[dst]:
+            known[prop].add((src, dst))
+    delta = {prop: set(rows) for prop, rows in known.items()}
+
+    def csr(rows: set[tuple[int, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Build a compact source -> targets CSR index for one property."""
+        if not rows:
+            return (
+                np.empty((0,), dtype=np.int32),
+                np.empty((0,), dtype=np.int32),
+                np.zeros(len(mapping.node_terms) + 1, dtype=np.int64),
+            )
+        values = np.asarray(sorted(rows), dtype=np.int32)
+        sources, targets = values[:, 0], values[:, 1]
+        counts = np.bincount(sources, minlength=len(mapping.node_terms))
+        return sources, targets, np.concatenate((np.asarray([0], dtype=np.int64), np.cumsum(counts, dtype=np.int64)))
+
+    def compose(indexes: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> set[tuple[int, int]]:
+        if not indexes:
+            return set()
+        first_src, first_dst, _first_ptr = indexes[0]
+        pairs = set(zip(map(int, first_src), map(int, first_dst)))
+        for _sources, targets, indptr in indexes[1:]:
+            pairs = {
+                (start, int(dst))
+                for start, mid in pairs
+                for dst in targets[indptr[mid]:indptr[mid + 1]]
+            }
+            if not pairs:
+                break
+        return pairs
+
+    additions_to_abox: set[tuple[int, int, int]] = set()
+    for _iteration in range(20):
+        if not any(delta.values()):
+            break
+        # These property-major CSR indexes are the join substrate for this
+        # iteration.  Delta CSR keeps chain evaluation semi-naive rather than
+        # recomputing fully-known joins on every round.
+        known_forward = {prop: csr(rows) for prop, rows in known.items() if rows}
+        delta_forward = {prop: csr(rows) for prop, rows in delta.items() if rows}
+        candidates: dict[int, set[tuple[int, int]]] = {prop: set() for prop in active_props}
+        for child, parents in supers_idx.items():
+            for parent in parents:
+                candidates[parent].update(delta.get(child, ()))
+        for prop, inverse_props in inverses_idx.items():
+            reversed_rows = {(dst, src) for src, dst in delta.get(prop, ())}
+            for inverse_prop in inverse_props:
+                candidates[inverse_prop].update(reversed_rows)
+        for conclusion, paths in chains_idx.items():
+            for chain in paths:
+                for changed_idx, changed_prop in enumerate(chain):
+                    if not delta.get(changed_prop):
+                        continue
+                    indexes = [
+                        (delta_forward if index == changed_idx else known_forward).get(prop)
+                        for index, prop in enumerate(chain)
+                    ]
+                    if all(index is not None and index[1].size for index in indexes):
+                        candidates[conclusion].update(compose(indexes))
+        next_delta = {prop: set() for prop in active_props}
+        for prop, rows in candidates.items():
+            fresh = rows - known[prop]
+            if fresh:
+                known[prop].update(fresh)
+                next_delta[prop] = fresh
+                additions_to_abox.update((src, prop, dst) for src, dst in fresh)
+        delta = next_delta
+    if additions_to_abox:
+        base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
+        extra = np.asarray(sorted(additions_to_abox), dtype=np.int32)
+        edges = np.unique(np.concatenate((base, extra), axis=0), axis=0)
+        native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst = edges[:, 0], edges[:, 1], edges[:, 2]
+    return tuple(relevant)
+
+
 def _collect_named_class_terms(graph: Graph) -> set[Identifier]:
     class_terms: set[Identifier] = set()
 
@@ -5608,6 +5938,11 @@ def rdflib_graph_to_native_abox(
     This is the Phase 1 handoff point from rdflib-backed parsing to array-based
     working state. It intentionally preserves the current semantics and mapping.
     """
+    graph = canonicalize_rdf_literals(graph)
+    if vocab_graph is not None:
+        vocab_graph = canonicalize_rdf_literals(vocab_graph)
+    if vocab_source is not None:
+        vocab_source = canonicalize_rdf_literals(vocab_source)
     if vocab_source is None:
         vocab_source = graph if vocab_graph is None else aggregate_rdflib_graphs((vocab_graph, graph))
     if scan_cache is None:
@@ -5629,7 +5964,6 @@ def rdflib_graph_to_native_abox(
         datatype_terms_set=scan_cache.datatype_terms_set,
         preprocessing_timings=preprocessing_timings,
     )
-
     node_terms = mapping.node_terms
     prop_terms = mapping.prop_terms
     class_terms = mapping.class_terms
@@ -5691,7 +6025,9 @@ def rdflib_graph_to_native_abox(
     for node_idx, term in enumerate(node_terms):
         if not isinstance(term, Literal):
             continue
-        if isinstance(term.datatype, URIRef) and term.datatype in datatype_to_idx:
+        if term.language is not None:
+            literal_datatype_idx[node_idx] = datatype_to_idx[RDF.langString]
+        elif isinstance(term.datatype, URIRef) and term.datatype in datatype_to_idx:
             literal_datatype_idx[node_idx] = datatype_to_idx[term.datatype]
         numeric_value = None
         if isinstance(term.datatype, URIRef) and term.datatype in _NUMERIC_XSD_TYPES:
@@ -5817,6 +6153,14 @@ def native_abox_to_kgraph(
                 continue
             ordered = (left_idx, right_idx) if left_idx < right_idx else (right_idx, left_idx)
             different_from_pair_set.add(ordered)
+    different_from_pair_codes = (
+        torch.tensor(
+            sorted(left * num_nodes + right for left, right in different_from_pair_set),
+            dtype=torch.long,
+        )
+        if different_from_pair_set
+        else torch.empty((0,), dtype=torch.long)
+    )
 
     kg = KGraph(
             num_nodes=num_nodes,
@@ -5829,9 +6173,513 @@ def native_abox_to_kgraph(
             transitive_prop_families=transitive_family_tensors,
             sameas_canonical_node_idx=sameas_canonical_node_idx,
             different_from_pairs=frozenset(different_from_pair_set),
+            different_from_pair_codes=different_from_pair_codes,
             unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
     )
     return kg
+
+
+def _align_source_native_abox_vocabulary(
+    native_abox: NativeABox,
+    *,
+    schema_property_terms: Sequence[URIRef],
+    schema_class_terms: Sequence[Identifier],
+    schema_datatype_terms: Sequence[URIRef],
+) -> NativeABox:
+    """Reindex a fastkg ABox into the schema-complete TensorKG vocabulary."""
+    old = native_abox.mapping
+    mapping = _finalize_rdflib_mapping(
+        node_terms_set=set(old.node_terms),
+        prop_terms_set=set(old.prop_terms) | set(schema_property_terms),
+        class_terms_set=set(old.class_terms) | set(schema_class_terms),
+        datatype_terms_set=set(old.datatype_terms) | set(schema_datatype_terms),
+    )
+    node_remap = np.asarray([mapping.node_to_idx[t] for t in old.node_terms], dtype=np.int64)
+    prop_remap = np.asarray([mapping.prop_to_idx[t] for t in old.prop_terms], dtype=np.int32)
+    class_remap = np.asarray([mapping.class_to_idx[t] for t in old.class_terms], dtype=np.int64)
+    dtype_remap = np.asarray([mapping.datatype_to_idx[t] for t in old.datatype_terms], dtype=np.int64)
+    literal_dtype = native_abox.literal_datatype_idx.clone()
+    valid_dtype = literal_dtype >= 0
+    if valid_dtype.any():
+        literal_dtype[valid_dtype] = torch.from_numpy(dtype_remap)[literal_dtype[valid_dtype]]
+    literal_dtype_reordered = torch.full((len(mapping.node_terms),), -1, dtype=literal_dtype.dtype)
+    literal_numeric_reordered = torch.full(
+        (len(mapping.node_terms),), float("nan"), dtype=native_abox.literal_numeric_value.dtype
+    )
+    literal_dtype_reordered[torch.from_numpy(node_remap)] = literal_dtype
+    literal_numeric_reordered[torch.from_numpy(node_remap)] = native_abox.literal_numeric_value
+    return NativeABox(
+        mapping=mapping,
+        type_src=node_remap[native_abox.type_src] if native_abox.type_src.size else native_abox.type_src,
+        type_cls=class_remap[native_abox.type_cls] if native_abox.type_cls.size else native_abox.type_cls,
+        edge_src=node_remap[native_abox.edge_src] if native_abox.edge_src.size else native_abox.edge_src,
+        edge_prop=prop_remap[native_abox.edge_prop] if native_abox.edge_prop.size else native_abox.edge_prop,
+        edge_dst=node_remap[native_abox.edge_dst] if native_abox.edge_dst.size else native_abox.edge_dst,
+        literal_datatype_idx=literal_dtype_reordered,
+        literal_numeric_value=literal_numeric_reordered,
+    )
+
+
+def _extend_native_abox_vocabulary(
+    native_abox: NativeABox,
+    *,
+    schema_property_terms: Sequence[URIRef],
+    schema_class_terms: Sequence[Identifier],
+    schema_datatype_terms: Sequence[URIRef],
+    extra_property_terms: Sequence[URIRef] = (),
+) -> NativeABox:
+    """Append schema vocabulary without changing a fastkg assertion ID.
+
+    The combined fastkg store already owns all node, edge, and asserted-type
+    IDs.  The RDFLib TBox compiler may additionally name a class/property only
+    in schema syntax, so KGraph needs it in the vocabulary.  Appending those
+    entries preserves every native index; unlike the legacy alignment helper,
+    it neither decodes/reinterns assertions nor remaps their arrays.
+    """
+    old = native_abox.mapping
+    props = list(old.prop_terms) + sorted(
+        (set(schema_property_terms) | set(extra_property_terms)) - set(old.prop_terms),
+        key=_term_sort_key,
+    )
+    classes = list(old.class_terms) + sorted(set(schema_class_terms) - set(old.class_terms), key=_term_sort_key)
+    datatypes = list(old.datatype_terms) + sorted(set(schema_datatype_terms) - set(old.datatype_terms), key=_term_sort_key)
+    if len(props) == len(old.prop_terms) and len(classes) == len(old.class_terms) and len(datatypes) == len(old.datatype_terms):
+        return native_abox
+    mapping = RDFKGraphMapping(
+        node_terms=old.node_terms,
+        prop_terms=props,
+        class_terms=classes,
+        datatype_terms=datatypes,
+        node_to_idx=old.node_to_idx,
+        prop_to_idx={term: index for index, term in enumerate(props)},
+        class_to_idx={term: index for index, term in enumerate(classes)},
+        datatype_to_idx={term: index for index, term in enumerate(datatypes)},
+    )
+    return NativeABox(
+        mapping=mapping,
+        type_src=native_abox.type_src,
+        type_cls=native_abox.type_cls,
+        edge_src=native_abox.edge_src,
+        edge_prop=native_abox.edge_prop,
+        edge_dst=native_abox.edge_dst,
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _add_native_negative_property_helpers(
+    native_abox: NativeABox,
+    graph: Graph,
+    *,
+    include_literals: bool,
+) -> NativeABox:
+    """Encode EL negative property assertions as native DAG helper edges."""
+    assertions = _collect_negative_property_assertions(graph)
+    if not assertions:
+        return native_abox
+    helper_props = [_negative_property_helper_term(prop) for _src, prop, _dst in assertions]
+    native_abox = _extend_native_abox_vocabulary(
+        native_abox,
+        schema_property_terms=(),
+        schema_class_terms=(),
+        schema_datatype_terms=(),
+        extra_property_terms=helper_props,
+    )
+    mapping = native_abox.mapping
+    rows: list[tuple[int, int, int]] = []
+    for source, prop, target in assertions:
+        if isinstance(target, Literal) and not include_literals:
+            continue
+        source_idx = mapping.node_to_idx.get(source)
+        target_idx = mapping.node_to_idx.get(target)
+        helper_idx = mapping.prop_to_idx.get(_negative_property_helper_term(prop))
+        if source_idx is None or target_idx is None or helper_idx is None:
+            raise KeyError("negative property assertion term is absent from the fastkg global store")
+        rows.append((source_idx, helper_idx, target_idx))
+    if not rows:
+        return native_abox
+    base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
+    edges = np.unique(np.concatenate((base, np.asarray(rows, dtype=np.int32)), axis=0), axis=0)
+    return NativeABox(
+        mapping=mapping,
+        type_src=native_abox.type_src,
+        type_cls=native_abox.type_cls,
+        edge_src=edges[:, 0], edge_prop=edges[:, 1], edge_dst=edges[:, 2],
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _materialize_native_abox_hierarchy(
+    native_abox: NativeABox,
+    *,
+    subclass_supers: Dict[URIRef, set[URIRef]],
+    subproperty_supers: Dict[URIRef, set[URIRef]],
+) -> NativeABox:
+    """Apply the positive hierarchy closure without reconstructing RDF triples.
+
+    ``build_reasoning_build_cache`` has already expanded both hierarchy maps.
+    Consequently each input assertion needs one indexed lookup rather than an
+    rdflib graph mutation/follow-up graph scan.  This intentionally covers only
+    the simple, static fastkg path; callers with other graph-mutating passes
+    continue through the established rdflib implementation.
+    """
+    mapping = native_abox.mapping
+    class_supers_idx = {
+        mapping.class_to_idx[term]: [
+            mapping.class_to_idx[super_term]
+            for super_term in supers
+            if super_term in mapping.class_to_idx
+        ]
+        for term, supers in subclass_supers.items()
+        if term in mapping.class_to_idx
+    }
+    prop_supers_idx = {
+        mapping.prop_to_idx[term]: [
+            mapping.prop_to_idx[super_term]
+            for super_term in supers
+            if super_term in mapping.prop_to_idx
+        ]
+        for term, supers in subproperty_supers.items()
+        if term in mapping.prop_to_idx
+    }
+
+    # The maps are compiled once at the RDF boundary.  From here onwards the
+    # closure is entirely array based: each class/property bucket is a slice
+    # of the source arrays, and no RDF terms or Python assertion sets are
+    # constructed.
+    type_parts = [np.column_stack((native_abox.type_src, native_abox.type_cls))]
+    for cls, supers in class_supers_idx.items():
+        rows = native_abox.type_src[native_abox.type_cls == cls]
+        for super_cls in supers:
+            type_parts.append(np.column_stack((rows, np.full(rows.size, super_cls, dtype=np.int64))))
+    types = np.unique(np.concatenate(type_parts, axis=0), axis=0) if type_parts else np.empty((0, 2), dtype=np.int64)
+    type_src = types[:, 0] if types.size else np.empty((0,), dtype=np.int64)
+    type_cls = types[:, 1] if types.size else np.empty((0,), dtype=np.int64)
+
+    edge_parts = [np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))]
+    # Property-major ordering is a compact CSR-style index: each equality mask
+    # below selects one contiguous semantic bucket after parsing/lowering.
+    for prop, supers in prop_supers_idx.items():
+        rows = native_abox.edge_prop == prop
+        for super_prop in supers:
+            edge_parts.append(np.column_stack((native_abox.edge_src[rows], np.full(rows.sum(), super_prop, dtype=np.int32), native_abox.edge_dst[rows])))
+    edges = np.unique(np.concatenate(edge_parts, axis=0), axis=0) if edge_parts else np.empty((0, 3), dtype=np.int32)
+    edge_src = edges[:, 0] if edges.size else np.empty((0,), dtype=np.int32)
+    edge_prop = edges[:, 1] if edges.size else np.empty((0,), dtype=np.int32)
+    edge_dst = edges[:, 2] if edges.size else np.empty((0,), dtype=np.int32)
+
+    return NativeABox(
+        mapping=mapping,
+        type_src=type_src,
+        type_cls=type_cls,
+        edge_src=edge_src,
+        edge_prop=edge_prop,
+        edge_dst=edge_dst,
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _materialize_native_abox_domain_range(
+    native_abox: NativeABox,
+    *,
+    domains: Dict[URIRef, Tuple[URIRef, ...]],
+    ranges: Dict[URIRef, Tuple[URIRef, ...]],
+) -> NativeABox:
+    """Apply domain/range consequences with property-indexed numeric arrays."""
+    mapping = native_abox.mapping
+    domain_ids = {
+        mapping.prop_to_idx[prop]: [mapping.class_to_idx[cls] for cls in classes if cls in mapping.class_to_idx]
+        for prop, classes in domains.items() if prop in mapping.prop_to_idx
+    }
+    range_ids = {
+        mapping.prop_to_idx[prop]: [mapping.class_to_idx[cls] for cls in classes if cls in mapping.class_to_idx]
+        for prop, classes in ranges.items() if prop in mapping.prop_to_idx
+    }
+    literal_nodes = np.fromiter(
+        (isinstance(term, Literal) for term in mapping.node_terms), dtype=bool, count=len(mapping.node_terms)
+    )
+    additions: list[np.ndarray] = []
+    for prop in set(domain_ids) | set(range_ids):
+        rows = native_abox.edge_prop == prop
+        if not rows.any():
+            continue
+        if prop in domain_ids:
+            subjects = native_abox.edge_src[rows]
+            for cls in domain_ids[prop]:
+                additions.append(np.column_stack((subjects, np.full(subjects.size, cls, dtype=np.int64))))
+        if prop in range_ids:
+            objects = native_abox.edge_dst[rows]
+            objects = objects[~literal_nodes[objects]]
+            for cls in range_ids[prop]:
+                additions.append(np.column_stack((objects, np.full(objects.size, cls, dtype=np.int64))))
+    base = np.column_stack((native_abox.type_src, native_abox.type_cls))
+    types = np.unique(np.concatenate((base, *additions), axis=0), axis=0) if additions else base
+    return NativeABox(
+        mapping=mapping,
+        type_src=types[:, 0] if types.size else np.empty((0,), dtype=np.int64),
+        type_cls=types[:, 1] if types.size else np.empty((0,), dtype=np.int64),
+        edge_src=native_abox.edge_src,
+        edge_prop=native_abox.edge_prop,
+        edge_dst=native_abox.edge_dst,
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _materialize_native_abox_reflexive(native_abox: NativeABox, properties: Iterable[URIRef]) -> NativeABox:
+    """Add reflexive object-property rows without decoding node terms."""
+    prop_ids = [native_abox.mapping.prop_to_idx[prop] for prop in properties if prop in native_abox.mapping.prop_to_idx]
+    if not prop_ids:
+        return native_abox
+    nonliteral = np.fromiter(
+        (not isinstance(term, Literal) for term in native_abox.mapping.node_terms),
+        dtype=bool,
+        count=len(native_abox.mapping.node_terms),
+    )
+    nodes = np.flatnonzero(nonliteral).astype(np.int32)
+    additions = [
+        np.column_stack((nodes, np.full(nodes.size, prop, dtype=np.int32), nodes))
+        for prop in prop_ids
+    ]
+    base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
+    edges = np.unique(np.concatenate((base, *additions), axis=0), axis=0)
+    return NativeABox(
+        mapping=native_abox.mapping,
+        type_src=native_abox.type_src,
+        type_cls=native_abox.type_cls,
+        edge_src=edges[:, 0], edge_prop=edges[:, 1], edge_dst=edges[:, 2],
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _materialize_native_abox_sameas(native_abox: NativeABox) -> NativeABox:
+    """ID-only sameAs component saturation for the native lowering path."""
+    same_as = native_abox.mapping.prop_to_idx.get(OWL.sameAs)
+    if same_as is None:
+        return native_abox
+    parent = np.arange(len(native_abox.mapping.node_terms), dtype=np.int64)
+    def find(node: int) -> int:
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = int(parent[node])
+        return node
+    for src, dst in zip(native_abox.edge_src[native_abox.edge_prop == same_as], native_abox.edge_dst[native_abox.edge_prop == same_as]):
+        left, right = find(int(src)), find(int(dst))
+        if left != right:
+            parent[max(left, right)] = min(left, right)
+    groups: dict[int, np.ndarray] = {}
+    for node in range(parent.size):
+        root = find(node)
+        groups.setdefault(root, []).append(node)
+    groups = {root: np.asarray(nodes, dtype=np.int32) for root, nodes in groups.items()}
+    member_group = {int(node): members for members in groups.values() for node in members}
+    type_parts = [np.column_stack((native_abox.type_src, native_abox.type_cls))]
+    for members in groups.values():
+        if members.size == 1:
+            continue
+        rows = np.isin(native_abox.type_src, members)
+        for cls in native_abox.type_cls[rows]:
+            type_parts.append(np.column_stack((members, np.full(members.size, cls, dtype=np.int64))))
+    edge_parts = [np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))]
+    for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
+        sources, targets = member_group[int(src)], member_group[int(dst)]
+        expanded_src = np.repeat(sources, targets.size)
+        expanded_dst = np.tile(targets, sources.size)
+        edge_parts.append(np.column_stack((expanded_src, np.full(expanded_src.size, prop, dtype=np.int32), expanded_dst)))
+    for members in groups.values():
+        if members.size > 1:
+            src = np.repeat(members, members.size)
+            dst = np.tile(members, members.size)
+            keep = src != dst
+            edge_parts.append(np.column_stack((src[keep], np.full(keep.sum(), same_as, dtype=np.int32), dst[keep])))
+    types = np.unique(np.concatenate(type_parts, axis=0), axis=0)
+    edges = np.unique(np.concatenate(edge_parts, axis=0), axis=0)
+    return NativeABox(
+        mapping=native_abox.mapping,
+        type_src=types[:, 0], type_cls=types[:, 1],
+        edge_src=edges[:, 0], edge_prop=edges[:, 1], edge_dst=edges[:, 2],
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _merge_native_aboxes(left: NativeABox, right: NativeABox) -> NativeABox:
+    """Union two native ABoxes without falling back to a combined RDF scan."""
+    left_map = left.mapping
+    right_map = right.mapping
+    mapping = _finalize_rdflib_mapping(
+        node_terms_set=set(left_map.node_terms) | set(right_map.node_terms),
+        prop_terms_set=set(left_map.prop_terms) | set(right_map.prop_terms),
+        class_terms_set=set(left_map.class_terms) | set(right_map.class_terms),
+        datatype_terms_set=set(left_map.datatype_terms) | set(right_map.datatype_terms),
+    )
+
+    def remap(abox: NativeABox) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, torch.Tensor, torch.Tensor]:
+        old = abox.mapping
+        node_remap = np.asarray([mapping.node_to_idx[term] for term in old.node_terms], dtype=np.int64)
+        prop_remap = np.asarray([mapping.prop_to_idx[term] for term in old.prop_terms], dtype=np.int32)
+        class_remap = np.asarray([mapping.class_to_idx[term] for term in old.class_terms], dtype=np.int64)
+        dtype_remap = np.asarray([mapping.datatype_to_idx[term] for term in old.datatype_terms], dtype=np.int64)
+        literal_dtype = abox.literal_datatype_idx.clone()
+        valid_dtype = literal_dtype >= 0
+        if valid_dtype.any():
+            literal_dtype[valid_dtype] = torch.from_numpy(dtype_remap)[literal_dtype[valid_dtype]]
+        return (
+            node_remap[abox.type_src] if abox.type_src.size else np.empty((0,), dtype=np.int64),
+            class_remap[abox.type_cls] if abox.type_cls.size else np.empty((0,), dtype=np.int64),
+            node_remap[abox.edge_src] if abox.edge_src.size else np.empty((0,), dtype=np.int32),
+            prop_remap[abox.edge_prop] if abox.edge_prop.size else np.empty((0,), dtype=np.int32),
+            node_remap[abox.edge_dst] if abox.edge_dst.size else np.empty((0,), dtype=np.int32),
+            literal_dtype,
+            abox.literal_numeric_value,
+        )
+
+    left_type_src, left_type_cls, left_edge_src, left_edge_prop, left_edge_dst, left_dtype, left_numeric = remap(left)
+    right_type_src, right_type_cls, right_edge_src, right_edge_prop, right_edge_dst, right_dtype, right_numeric = remap(right)
+    type_pairs = np.unique(
+        np.concatenate((
+            np.stack((left_type_src, left_type_cls), axis=1) if left_type_src.size else np.empty((0, 2), dtype=np.int64),
+            np.stack((right_type_src, right_type_cls), axis=1) if right_type_src.size else np.empty((0, 2), dtype=np.int64),
+        )), axis=0,
+    )
+    edge_triples = np.unique(
+        np.concatenate((
+            np.stack((left_edge_src, left_edge_prop, left_edge_dst), axis=1) if left_edge_src.size else np.empty((0, 3), dtype=np.int32),
+            np.stack((right_edge_src, right_edge_prop, right_edge_dst), axis=1) if right_edge_src.size else np.empty((0, 3), dtype=np.int32),
+        )), axis=0,
+    )
+    literal_dtype = torch.full((len(mapping.node_terms),), -1, dtype=left_dtype.dtype)
+    literal_numeric = torch.full((len(mapping.node_terms),), float("nan"), dtype=left_numeric.dtype)
+    for abox, dtype, numeric in ((left, left_dtype, left_numeric), (right, right_dtype, right_numeric)):
+        for old_idx, term in enumerate(abox.mapping.node_terms):
+            node_idx = mapping.node_to_idx[term]
+            if int(literal_dtype[node_idx]) < 0 and int(dtype[old_idx]) >= 0:
+                literal_dtype[node_idx] = dtype[old_idx]
+            if torch.isnan(literal_numeric[node_idx]) and not torch.isnan(numeric[old_idx]):
+                literal_numeric[node_idx] = numeric[old_idx]
+    return NativeABox(
+        mapping=mapping,
+        type_src=type_pairs[:, 0] if type_pairs.size else np.empty((0,), dtype=np.int64),
+        type_cls=type_pairs[:, 1] if type_pairs.size else np.empty((0,), dtype=np.int64),
+        edge_src=edge_triples[:, 0] if edge_triples.size else np.empty((0,), dtype=np.int32),
+        edge_prop=edge_triples[:, 1] if edge_triples.size else np.empty((0,), dtype=np.int32),
+        edge_dst=edge_triples[:, 2] if edge_triples.size else np.empty((0,), dtype=np.int32),
+        literal_datatype_idx=literal_dtype,
+        literal_numeric_value=literal_numeric,
+    )
+
+
+def subset_native_abox(native_abox: NativeABox, *, type_mask: Optional[np.ndarray] = None, edge_mask: Optional[np.ndarray] = None) -> NativeABox:
+    """Keep selected assertions and compact every native index consistently."""
+    type_mask = np.ones(native_abox.type_src.size, dtype=bool) if type_mask is None else type_mask
+    edge_mask = np.ones(native_abox.edge_src.size, dtype=bool) if edge_mask is None else edge_mask
+    type_src, type_cls = native_abox.type_src[type_mask], native_abox.type_cls[type_mask]
+    edge_src, edge_prop, edge_dst = native_abox.edge_src[edge_mask], native_abox.edge_prop[edge_mask], native_abox.edge_dst[edge_mask]
+    used = np.unique(np.concatenate((type_src, edge_src, edge_dst))) if (type_src.size or edge_src.size) else np.empty(0, dtype=np.int64)
+    remap = np.full(len(native_abox.mapping.node_terms), -1, dtype=np.int64); remap[used] = np.arange(used.size)
+    old = native_abox.mapping
+    mapping = RDFKGraphMapping(node_terms=[old.node_terms[i] for i in used], prop_terms=old.prop_terms, class_terms=old.class_terms, datatype_terms=old.datatype_terms, node_to_idx={}, prop_to_idx=old.prop_to_idx, class_to_idx=old.class_to_idx, datatype_to_idx=old.datatype_to_idx)
+    mapping.node_to_idx = {term: i for i, term in enumerate(mapping.node_terms)}
+    return NativeABox(mapping=mapping, type_src=remap[type_src], type_cls=type_cls, edge_src=remap[edge_src].astype(np.int32), edge_prop=edge_prop, edge_dst=remap[edge_dst].astype(np.int32), literal_datatype_idx=native_abox.literal_datatype_idx[torch.from_numpy(used)], literal_numeric_value=native_abox.literal_numeric_value[torch.from_numpy(used)])
+
+
+def filter_native_abox_to_assertions(native_abox: NativeABox) -> NativeABox:
+    """Remove TBox/RBox syntax from a mixed RDF payload before KGraph lowering."""
+    tbox_props = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.equivalentProperty, OWL.disjointWith, OWL.propertyDisjointWith, OWL.inverseOf, OWL.propertyChainAxiom, OWL.intersectionOf, OWL.unionOf, OWL.complementOf, OWL.oneOf, OWL.onProperty, OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality, OWL.qualifiedCardinality, OWL.hasSelf, OWL.hasKey, OWL.members, OWL.distinctMembers, RDF.first, RDF.rest, OWL.sourceIndividual, OWL.assertionProperty, OWL.targetIndividual, OWL.targetValue}
+    # This is deliberately object-only.  OWL2Bench puns terms such as
+    # ``Football`` as both a class and an individual: ``Football rdf:type
+    # Football`` is an ABox assertion and must survive, whereas ``Football
+    # rdf:type owl:Class`` is a declaration and must not enter KGraph.
+    declaration_classes = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion}
+    edge_mask = np.asarray(
+        [native_abox.mapping.prop_terms[p] not in tbox_props for p in native_abox.edge_prop],
+        dtype=bool,
+    )
+    type_mask = np.asarray(
+        [native_abox.mapping.class_terms[c] not in declaration_classes for c in native_abox.type_cls],
+        dtype=bool,
+    )
+    return subset_native_abox(native_abox, type_mask=type_mask, edge_mask=edge_mask)
+
+
+def _select_native_schema_individual_closure(
+    schema_abox: NativeABox,
+    *,
+    seed_terms: set[Identifier],
+    schema_individual_terms: frozenset[Identifier],
+    triples_by_subject: Dict[Identifier, Tuple[Tuple[Identifier, Identifier, Identifier], ...]],
+    imported_triples: Optional[Sequence[Tuple[Identifier, Identifier, Identifier]]] = None,
+) -> NativeABox:
+    """Select the RDF closure's assertions from the cached native schema."""
+    selected: set[Identifier] = (
+        {subj for subj, _pred, _obj in imported_triples}
+        if imported_triples is not None
+        else set(seed_terms & set(schema_individual_terms))
+    )
+    queue: deque[Identifier] = deque(sorted(selected, key=_term_sort_key))
+    while queue:
+        term = queue.popleft()
+        for _subj, _pred, obj in triples_by_subject.get(term, ()):
+            if obj in schema_individual_terms and obj not in selected:
+                selected.add(obj)
+                queue.append(obj)
+    node_ids = {schema_abox.mapping.node_to_idx[term] for term in selected if term in schema_abox.mapping.node_to_idx}
+    type_mask = np.isin(schema_abox.type_src, list(node_ids))
+    edge_mask = np.isin(schema_abox.edge_src, list(node_ids))
+    if imported_triples is not None:
+        allowed_types = {(subj, obj) for subj, pred, obj in imported_triples if pred == RDF.type}
+        allowed_edges = {(subj, pred, obj) for subj, pred, obj in imported_triples if pred != RDF.type}
+        type_mask = np.asarray([
+            (schema_abox.mapping.node_terms[src], schema_abox.mapping.class_terms[cls]) in allowed_types
+            for src, cls in zip(schema_abox.type_src, schema_abox.type_cls)
+        ], dtype=bool)
+        edge_mask = np.asarray([
+            (schema_abox.mapping.node_terms[src], schema_abox.mapping.prop_terms[prop], schema_abox.mapping.node_terms[dst]) in allowed_edges
+            for src, prop, dst in zip(schema_abox.edge_src, schema_abox.edge_prop, schema_abox.edge_dst)
+        ], dtype=bool)
+    # Keep assertion-level schema facts only.  OWL class-expression/list
+    # structure belongs to the rdflib TBox compiler, never the native ABox.
+    tbox_predicates = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.equivalentProperty, OWL.disjointWith, OWL.propertyDisjointWith, OWL.inverseOf, OWL.propertyChainAxiom, OWL.intersectionOf, OWL.unionOf, OWL.complementOf, OWL.oneOf, OWL.onProperty, OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality, OWL.qualifiedCardinality, OWL.hasSelf, OWL.hasKey, OWL.members, OWL.distinctMembers, RDF.first, RDF.rest}
+    edge_mask &= np.asarray([schema_abox.mapping.prop_terms[p] not in tbox_predicates for p in schema_abox.edge_prop], dtype=bool)
+    selected_abox = NativeABox(
+        mapping=schema_abox.mapping,
+        type_src=schema_abox.type_src[type_mask], type_cls=schema_abox.type_cls[type_mask],
+        edge_src=schema_abox.edge_src[edge_mask], edge_prop=schema_abox.edge_prop[edge_mask], edge_dst=schema_abox.edge_dst[edge_mask],
+        literal_datatype_idx=schema_abox.literal_datatype_idx,
+        literal_numeric_value=schema_abox.literal_numeric_value,
+    )
+    # ``_collect_schema_individual_index`` expands sameAs aliases and rewrites
+    # their source facts onto each alias.  Those rewritten facts need not be
+    # physically present in the source RDF, so a mask over raw fastkg triples
+    # alone cannot recover them.  Add the selected logical assertions using
+    # the existing combined-store vocabulary.
+    if imported_triples is not None:
+        mapping = selected_abox.mapping
+        declaration_classes = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties}
+        type_pairs = {(int(src), int(cls)) for src, cls in zip(selected_abox.type_src, selected_abox.type_cls)}
+        edge_rows = {(int(src), int(prop), int(dst)) for src, prop, dst in zip(selected_abox.edge_src, selected_abox.edge_prop, selected_abox.edge_dst)}
+        for subj, pred, obj in imported_triples:
+            if pred == RDF.type:
+                src, cls = mapping.node_to_idx.get(subj), mapping.class_to_idx.get(obj)
+                if src is not None and cls is not None and obj not in declaration_classes:
+                    type_pairs.add((src, cls))
+            elif pred not in tbox_predicates:
+                src = mapping.node_to_idx.get(subj)
+                prop = mapping.prop_to_idx.get(pred)
+                dst = mapping.node_to_idx.get(obj)
+                if src is not None and prop is not None and dst is not None:
+                    edge_rows.add((src, prop, dst))
+        type_values = np.asarray(sorted(type_pairs), dtype=np.int64) if type_pairs else np.empty((0, 2), dtype=np.int64)
+        edge_values = np.asarray(sorted(edge_rows), dtype=np.int32) if edge_rows else np.empty((0, 3), dtype=np.int32)
+        selected_abox.type_src = type_values[:, 0]
+        selected_abox.type_cls = type_values[:, 1]
+        selected_abox.edge_src = edge_values[:, 0]
+        selected_abox.edge_prop = edge_values[:, 1]
+        selected_abox.edge_dst = edge_values[:, 2]
+    return selected_abox
 
 
 def canonicalize_native_abox_sameas(
@@ -6029,6 +6877,7 @@ def load_reasoning_dataset(
     data_paths: str | Path | Sequence[str | Path] | None = None,
     schema_formats: Optional[Sequence[Optional[str]]] = None,
     data_formats: Optional[Sequence[Optional[str]]] = None,
+    data_loader: str = "auto",
     include_literals: bool = True,
     include_type_edges: bool = False,
     materialize_hierarchy: Optional[bool] = None,
@@ -6060,11 +6909,33 @@ def load_reasoning_dataset(
         if schema_paths is not None
         else Graph()
     )
-    data_graph = (
-        load_rdflib_graph(data_paths, formats=data_formats)
-        if data_paths is not None
-        else Graph()
-    )
+    source_native_abox: Optional[NativeABox] = None
+    source_native_schema_abox: Optional[NativeABox] = None
+    if data_paths is None:
+        data_graph = Graph()
+    elif data_loader.strip().lower() in {"auto", "fastkg"}:
+        try:
+            data_graph, payload = load_fastkg_graph_with_payload(data_paths, data_formats)
+            if payload is not None:
+                from .fastkg_bridge import fastkg_payload_to_native_abox
+                source_native_abox = fastkg_payload_to_native_abox(payload)
+        except ImportError:
+            if data_loader.strip().lower() == "fastkg":
+                raise
+            data_graph = load_rdflib_graph(data_paths, formats=data_formats)
+    else:
+        data_graph = load_data_graph(data_paths, formats=data_formats, data_loader=data_loader)
+    if data_loader.strip().lower() in {"auto", "fastkg"} and schema_paths is not None and data_paths is not None:
+        try:
+            attach_fastkg_combined_native_sidecars(
+                data_graph,
+                schema_paths=schema_paths,
+                data_paths=data_paths,
+            )
+            source_native_abox = data_graph._fastkg_native_abox
+            source_native_schema_abox = data_graph._fastkg_native_schema_abox
+        except ImportError:
+            pass
     return build_reasoning_dataset_from_graphs(
         schema_graph=schema_graph,
         data_graph=data_graph,
@@ -6088,6 +6959,8 @@ def load_reasoning_dataset(
         target_classes=target_classes,
         dependency_closure=dependency_closure,
         unique_name_assumption_for_cardinality=False,
+        source_native_abox=source_native_abox,
+        source_native_schema_abox=source_native_schema_abox,
     )
 
 
@@ -6117,7 +6990,18 @@ def build_reasoning_dataset_from_graphs(
     dependency_closure: Optional[TargetDependencyClosure] = None,
     build_cache: Optional[ReasoningBuildCache] = None,
     unique_name_assumption_for_cardinality: bool = False,
+    source_native_abox: Optional[NativeABox] = None,
+    source_native_schema_abox: Optional[NativeABox] = None,
 ) -> ReasoningDataset:
+    if source_native_abox is None:
+        source_native_abox = getattr(data_graph, "_fastkg_native_abox", None)
+    if source_native_schema_abox is None:
+        source_native_schema_abox = getattr(data_graph, "_fastkg_native_schema_abox", None)
+    source_native_store = getattr(data_graph, "_fastkg_native_store", None)
+    source_native_schema_file_ids = getattr(data_graph, "_fastkg_schema_file_ids", None)
+    source_native_data_file_ids = getattr(data_graph, "_fastkg_data_file_ids", None)
+    # Kept explicit rather than attached to the rdflib graph: a combined
+    # fastkg payload has distinct data/schema provenance.
     preprocessing_timings = PreprocessingTimings()
     if build_cache is None:
         t0 = perf_counter()
@@ -6174,9 +7058,42 @@ def build_reasoning_dataset_from_graphs(
         target_classes=target_classes,
     )
     include_literals = include_literals or bool(active_has_key_axioms)
+    use_native_sameas = source_native_abox is not None and preprocessing_plan.materialize_sameas.enabled
+    # The fastkg source can stay numeric through the common positive EL passes.
+    # Other graph-mutating preprocessors remain on the established RDF path.
+    native_positive_abox_eligible = (
+        source_native_abox is not None
+        and not preprocessing_plan.materialize_sameas.enabled
+        and not include_type_edges
+        and (
+            source_native_schema_abox is not None
+            or (
+                not all_different_pairs
+                and not (set(source_native_abox.mapping.node_terms) & cache.schema_individual_terms)
+            )
+        )
+    )
+    use_native_abox_hierarchy = (
+        native_positive_abox_eligible
+        and preprocessing_plan.materialize_hierarchy.enabled
+    )
+    use_native_abox_domain_range = native_positive_abox_eligible and (
+        preprocessing_plan.materialize_horn_safe_domain_range.enabled
+        or preprocessing_plan.materialize_atomic_domain_range.enabled
+    )
+    use_native_abox_reflexive = (
+        native_positive_abox_eligible
+        and preprocessing_plan.materialize_reflexive_properties.enabled
+    )
+    use_native_abox_target_roles = (
+        native_positive_abox_eligible
+        and preprocessing_plan.materialize_target_roles.enabled
+        and bool(target_classes)
+    )
     can_incrementally_build_scan_cache = (
         (not preprocessing_plan.materialize_sameas.enabled or native_sameas_canonicalization)
         and not preprocessing_plan.materialize_target_roles.enabled
+        and not use_native_abox_hierarchy
     )
     needs_edge_triples_by_pred = (
         preprocessing_plan.materialize_horn_safe_domain_range.enabled
@@ -6198,14 +7115,15 @@ def build_reasoning_dataset_from_graphs(
         )
 
     requires_mutable_data_graph = (
-        preprocessing_plan.materialize_hierarchy.enabled
-        or preprocessing_plan.materialize_atomic_domain_range.enabled
-        or preprocessing_plan.materialize_horn_safe_domain_range.enabled
-        or (preprocessing_plan.materialize_sameas.enabled and not native_sameas_canonicalization)
-        or preprocessing_plan.materialize_reflexive_properties.enabled
+        (preprocessing_plan.materialize_hierarchy.enabled and not use_native_abox_hierarchy)
+        or (preprocessing_plan.materialize_atomic_domain_range.enabled and not use_native_abox_domain_range)
+        or (preprocessing_plan.materialize_horn_safe_domain_range.enabled and not use_native_abox_domain_range)
+        or (preprocessing_plan.materialize_sameas.enabled and not native_sameas_canonicalization and not use_native_sameas)
+        or (preprocessing_plan.materialize_reflexive_properties.enabled and not use_native_abox_reflexive)
         or (
             preprocessing_plan.materialize_target_roles.enabled
             and bool(target_classes)
+            and not use_native_abox_target_roles
         )
     )
     if requires_mutable_data_graph:
@@ -6232,7 +7150,7 @@ def build_reasoning_dataset_from_graphs(
         cached_property_pairs_by_pred = (
             graph_build_scan_cache.edge_triples_by_pred if graph_build_scan_cache is not None else None
         )
-        if preprocessing_plan.materialize_hierarchy.enabled:
+        if preprocessing_plan.materialize_hierarchy.enabled and not use_native_abox_hierarchy:
             t0 = perf_counter()
             if include_property_hierarchy:
                 _materialize_hierarchy_closure_in_place(
@@ -6276,7 +7194,7 @@ def build_reasoning_dataset_from_graphs(
                 for pred, pairs in added_pairs_by_pred.items():
                     property_pairs_by_pred_for_domain_range[pred].extend(pairs)
 
-        if preprocessing_plan.materialize_horn_safe_domain_range.enabled:
+        if preprocessing_plan.materialize_horn_safe_domain_range.enabled and not use_native_abox_domain_range:
             t0 = perf_counter()
             _materialize_domain_range_closure_in_place(
                 graph,
@@ -6289,7 +7207,7 @@ def build_reasoning_dataset_from_graphs(
                 new_triples=added_triples,
             )
             preprocessing_timings.horn_safe_domain_range_elapsed_ms += (perf_counter() - t0) * 1000.0
-        elif preprocessing_plan.materialize_atomic_domain_range.enabled:
+        elif preprocessing_plan.materialize_atomic_domain_range.enabled and not use_native_abox_domain_range:
             t0 = perf_counter()
             _materialize_domain_range_closure_in_place(
                 graph,
@@ -6322,32 +7240,37 @@ def build_reasoning_dataset_from_graphs(
         return graph
 
     if preprocessing_plan.materialize_reflexive_properties.enabled:
-        reflexive_added_triples: Optional[List[Tuple[Identifier, Identifier, Identifier]]] = (
-            [] if graph_build_scan_cache is not None else None
-        )
-        t0 = perf_counter()
-        _materialize_reflexive_property_closure_in_place(
-            effective_data_graph,
-            reflexive_props=reflexive_props,
-            new_triples=reflexive_added_triples,
-        )
-        preprocessing_timings.reflexive_elapsed_ms += (perf_counter() - t0) * 1000.0
-        if graph_build_scan_cache is not None and reflexive_added_triples:
-            _extend_graph_build_scan_cache(
-                graph_build_scan_cache,
-                reflexive_added_triples,
-                include_literals=include_literals,
-                include_type_edges=include_type_edges,
+        if use_native_abox_reflexive:
+            # Native materialization is applied after vocabulary alignment,
+            # below; retain this graph only as the schema/preprocessing view.
+            pass
+        else:
+            reflexive_added_triples: Optional[List[Tuple[Identifier, Identifier, Identifier]]] = (
+                [] if graph_build_scan_cache is not None else None
             )
+            t0 = perf_counter()
+            _materialize_reflexive_property_closure_in_place(
+                effective_data_graph,
+                reflexive_props=reflexive_props,
+                new_triples=reflexive_added_triples,
+            )
+            preprocessing_timings.reflexive_elapsed_ms += (perf_counter() - t0) * 1000.0
+            if graph_build_scan_cache is not None and reflexive_added_triples:
+                _extend_graph_build_scan_cache(
+                    graph_build_scan_cache,
+                    reflexive_added_triples,
+                    include_literals=include_literals,
+                    include_type_edges=include_type_edges,
+                )
 
     effective_data_graph = apply_positive_preprocessing_pass(
         effective_data_graph,
         include_property_hierarchy=not (
-            preprocessing_plan.materialize_target_roles.enabled and target_classes
+            preprocessing_plan.materialize_target_roles.enabled and target_classes and not use_native_abox_target_roles
         ),
     )
 
-    if preprocessing_plan.materialize_sameas.enabled and not native_sameas_canonicalization:
+    if preprocessing_plan.materialize_sameas.enabled and not native_sameas_canonicalization and not use_native_sameas:
         max_sameas_iterations = 4
         for _ in range(max_sameas_iterations):
             before_len = len(effective_data_graph)
@@ -6374,7 +7297,7 @@ def build_reasoning_dataset_from_graphs(
 
     ontology_graph = aggregate_rdflib_graphs((schema_graph, effective_data_graph))
 
-    if preprocessing_plan.materialize_target_roles.enabled and target_classes:
+    if preprocessing_plan.materialize_target_roles.enabled and target_classes and not use_native_abox_target_roles:
         if dependency_closure is None:
             dependency_closure = TargetDependencyClosure(
                 target_classes=sorted(
@@ -6410,6 +7333,19 @@ def build_reasoning_dataset_from_graphs(
         candidate_terms=(graph_build_scan_cache.node_terms_set if graph_build_scan_cache is not None else None),
     )
     preprocessing_timings.schema_individual_import_elapsed_ms += (perf_counter() - t0) * 1000.0
+    # Imported schema-individual assertions are ordinary ABox facts.  Give
+    # them the same hierarchy closure as their fastkg-native counterpart.
+    if imported_schema_triples and preprocessing_plan.materialize_hierarchy.enabled and not use_native_abox_hierarchy:
+        t0 = perf_counter()
+        effective_data_graph = _copy_graph(effective_data_graph)
+        _materialize_hierarchy_closure_in_place(
+            effective_data_graph,
+            subclass_supers=preprocessing_class_supers,
+            subproperty_supers=subproperty_supers,
+            type_assertions=[(subj, obj) for subj, pred, obj in imported_schema_triples if pred == RDF.type],
+            property_triples=[(subj, pred, obj) for subj, pred, obj in imported_schema_triples if pred != RDF.type],
+        )
+        preprocessing_timings.hierarchy_elapsed_ms += (perf_counter() - t0) * 1000.0
     if graph_build_scan_cache is not None and imported_schema_triples:
         _extend_graph_build_scan_cache(
             graph_build_scan_cache,
@@ -6420,21 +7356,175 @@ def build_reasoning_dataset_from_graphs(
     ontology_graph = aggregate_rdflib_graphs((schema_graph, effective_data_graph))
 
     kg_source = effective_data_graph if len(effective_data_graph) > 0 else ontology_graph
-    kgraph_build_t0 = perf_counter()
-    native_abox = rdflib_graph_to_native_abox(
-        kg_source,
-        vocab_graph=ontology_graph,
-        vocab_source=ontology_graph,
-        include_literals=include_literals,
-        include_type_edges=include_type_edges,
-        include_negative_helpers=include_negative_helpers,
-        preprocessing_timings=preprocessing_timings,
-        schema_property_terms=cache.schema_property_terms,
-        schema_class_terms=cache.schema_class_terms,
-        schema_datatype_terms=cache.schema_datatype_terms,
-        scan_cache=graph_build_scan_cache,
+    contains_negative_property_assertions = any(
+        obj == OWL.NegativePropertyAssertion
+        for _subj, _pred, obj in effective_data_graph.triples((None, RDF.type, None))
     )
-    kgraph_build_elapsed_ms = (perf_counter() - kgraph_build_t0) * 1000.0
+    native_fallback_reasons: list[str] = []
+    if source_native_abox is None:
+        native_fallback_reasons.append("no fastkg native ABox source is attached")
+    if requires_mutable_data_graph and not (
+        use_native_abox_hierarchy or use_native_abox_domain_range or use_native_abox_target_roles
+    ):
+        native_fallback_reasons.append("requested preprocessing requires an RDFLib graph mutation")
+    if imported_schema_triples and source_native_store is None and source_native_schema_abox is None:
+        native_fallback_reasons.append("schema-individual import lacks native provenance")
+    if include_type_edges:
+        native_fallback_reasons.append("include_type_edges is not implemented by native ABox lowering")
+    can_use_source_native_abox = not native_fallback_reasons
+    if can_use_source_native_abox:
+        t0 = perf_counter()
+        if source_native_store is not None and source_native_data_file_ids is not None:
+            # The shared store keeps all terms in the parser's original ID
+            # space.  Importing selected schema-individual assertions is thus
+            # an overlay operation, not a compact-sidecar merge.
+            source_overlay = source_native_store.mutable_abox_view(
+                file_ids=source_native_data_file_ids,
+            )
+            if source_native_schema_file_ids is not None:
+                seed_terms = {
+                    term
+                    for subj, _pred, obj in effective_data_graph
+                    for term in (subj, obj)
+                }
+                seed_node_ids = (
+                    source_native_store.abox.mapping.node_to_idx[term]
+                    for term in seed_terms
+                    if term in source_native_store.abox.mapping.node_to_idx
+                )
+                source_overlay.add_schema_individual_closure(
+                    source_native_schema_file_ids,
+                    seed_node_ids=seed_node_ids,
+                )
+            elif imported_schema_triples:
+                # Compatibility for callers that attach a store without
+                # provenance for its schema view.
+                source_overlay.add_rdf_assertions(imported_schema_triples)
+            source_native_abox = source_overlay.native_abox()
+        elif imported_schema_triples and source_native_schema_abox is not None:
+            imported_native_abox = _select_native_schema_individual_closure(
+                source_native_schema_abox,
+                seed_terms=set(source_native_abox.mapping.node_terms),
+                schema_individual_terms=cache.schema_individual_terms,
+                triples_by_subject=cache.schema_individual_triples_by_subject,
+                imported_triples=imported_schema_triples,
+            )
+            source_native_abox = _merge_native_aboxes(source_native_abox, imported_native_abox)
+        elif imported_schema_triples:
+            imported_graph = Graph()
+            for triple in imported_schema_triples:
+                imported_graph.add(triple)
+            imported_native_abox = rdflib_graph_to_native_abox(
+                imported_graph,
+                vocab_graph=ontology_graph,
+                vocab_source=ontology_graph,
+                include_literals=include_literals,
+                include_type_edges=False,
+                include_negative_helpers=False,
+                schema_property_terms=cache.schema_property_terms,
+                schema_class_terms=cache.schema_class_terms,
+                schema_datatype_terms=cache.schema_datatype_terms,
+            )
+            source_native_abox = _merge_native_aboxes(source_native_abox, imported_native_abox)
+        native_abox = _extend_native_abox_vocabulary(
+            source_native_abox,
+            schema_property_terms=cache.schema_property_terms,
+            schema_class_terms=cache.schema_class_terms,
+            schema_datatype_terms=cache.schema_datatype_terms,
+        )
+        if include_negative_helpers and contains_negative_property_assertions:
+            native_abox = _add_native_negative_property_helpers(
+                native_abox,
+                effective_data_graph,
+                include_literals=include_literals,
+            )
+        preprocessing_timings.native_abox_alignment_elapsed_ms += (perf_counter() - t0) * 1000.0
+        if use_native_abox_reflexive:
+            t0 = perf_counter()
+            native_abox = _materialize_native_abox_reflexive(native_abox, reflexive_props)
+            preprocessing_timings.native_abox_reflexive_elapsed_ms += (perf_counter() - t0) * 1000.0
+        if use_native_abox_hierarchy:
+            t0 = perf_counter()
+            native_abox = _materialize_native_abox_hierarchy(
+                native_abox,
+                subclass_supers=preprocessing_class_supers,
+                subproperty_supers=({} if use_native_abox_target_roles else subproperty_supers),
+            )
+            preprocessing_timings.native_abox_hierarchy_elapsed_ms += (perf_counter() - t0) * 1000.0
+        if use_native_abox_domain_range:
+            t0 = perf_counter()
+            if preprocessing_plan.materialize_horn_safe_domain_range.enabled:
+                domains, ranges = horn_domain_consequents, horn_range_consequents
+            else:
+                domains, ranges = atomic_domain_consequents, atomic_range_consequents
+            native_abox = _materialize_native_abox_domain_range(
+                native_abox,
+                domains=domains,
+                ranges=ranges,
+            )
+            # Domain/range additions are type assertions, so only the class
+            # hierarchy needs a second pass; property edges are unchanged.
+            if use_native_abox_hierarchy:
+                native_abox = _materialize_native_abox_hierarchy(
+                    native_abox,
+                    subclass_supers=preprocessing_class_supers,
+                    subproperty_supers={},
+                )
+            preprocessing_timings.native_abox_domain_range_elapsed_ms += (perf_counter() - t0) * 1000.0
+        if use_native_abox_target_roles:
+            t0 = perf_counter()
+            if dependency_closure is None:
+                dependency_closure = TargetDependencyClosure(
+                    target_classes=sorted(
+                        {URIRef(target) if isinstance(target, str) else target for target in target_classes or ()},
+                        key=str,
+                    ),
+                    referenced_named_classes=[],
+                    inferable_named_classes=[],
+                    referenced_properties=collect_referenced_properties_for_classes(ontology_graph, target_classes or ()),
+                )
+            materialize_native_target_role_closure(
+                native_abox,
+                ontology_graph,
+                seed_properties=dependency_closure.referenced_properties,
+            )
+            preprocessing_timings.native_abox_target_role_elapsed_ms += (perf_counter() - t0) * 1000.0
+        preprocessing_timings.used_native_abox_lowering = True
+    else:
+        preprocessing_timings.native_abox_fallback_reasons = tuple(native_fallback_reasons)
+        kg_source = _rdflib_abox_assertion_graph(kg_source)
+        if include_negative_helpers and contains_negative_property_assertions:
+            # Keep the logical ABox free of OWL's structural blank-node record,
+            # but preserve its EL assertion semantics in the same helper-edge
+            # form used by native lowering.
+            kg_source = _copy_graph(kg_source)
+            for helper_prop, source, target in _collect_negative_property_assertion_edges(
+                effective_data_graph,
+                include_literals=include_literals,
+            ):
+                kg_source.add((source, helper_prop, target))
+        # A scan cache built from the compatibility graph can still contain
+        # schema/list syntax removed by the logical-ABox filter above.  It is
+        # therefore invalid for this lowering call.
+        rdflib_scan_cache = graph_build_scan_cache if kg_source is effective_data_graph else None
+        native_abox = rdflib_graph_to_native_abox(
+            kg_source,
+            vocab_graph=ontology_graph,
+            vocab_source=ontology_graph,
+            include_literals=include_literals,
+            include_type_edges=include_type_edges,
+            include_negative_helpers=include_negative_helpers,
+            preprocessing_timings=preprocessing_timings,
+            schema_property_terms=cache.schema_property_terms,
+            schema_class_terms=cache.schema_class_terms,
+            schema_datatype_terms=cache.schema_datatype_terms,
+            scan_cache=rdflib_scan_cache,
+        )
+    if can_use_source_native_abox and preprocessing_plan.materialize_sameas.enabled:
+        t0 = perf_counter()
+        native_abox = _materialize_native_abox_sameas(native_abox)
+        preprocessing_timings.sameas_elapsed_ms += (perf_counter() - t0) * 1000.0
+    kgraph_build_elapsed_ms = 0.0
     sameas_canonical_map: Dict[Identifier, Identifier] = {}
     sameas_members_by_canonical: Dict[Identifier, Tuple[Identifier, ...]] = {}
     if (
@@ -9786,6 +10876,19 @@ def materialize_supported_class_inferences(
     current_data_graph = Graph()
     for triple in data_graph:
         current_data_graph.add(triple)
+    # The compatibility graph is cloned for iterative materialization.  Keep
+    # its immutable fastkg sidecars for the initial native ABox build; later
+    # RDF-derived assertion updates are handled by the existing fallback.
+    for attr_name in (
+        "_fastkg_native_abox",
+        "_fastkg_native_schema_abox",
+        "_fastkg_native_store",
+        "_fastkg_schema_file_ids",
+        "_fastkg_data_file_ids",
+    ):
+        native_sidecar = getattr(data_graph, attr_name, None)
+        if native_sidecar is not None:
+            setattr(current_data_graph, attr_name, native_sidecar)
     timings.initial_data_copy_elapsed_ms = (perf_counter() - t0) * 1000.0
 
     inferred_assertions: List[Tuple[Identifier, URIRef]] = []
@@ -10127,6 +11230,11 @@ def materialize_positive_sufficient_class_inferences(
             + preprocessing.reflexive_elapsed_ms
             + preprocessing.target_role_elapsed_ms
             + preprocessing.schema_individual_import_elapsed_ms
+            + preprocessing.native_abox_alignment_elapsed_ms
+            + preprocessing.native_abox_hierarchy_elapsed_ms
+            + preprocessing.native_abox_domain_range_elapsed_ms
+            + preprocessing.native_abox_reflexive_elapsed_ms
+            + preprocessing.native_abox_target_role_elapsed_ms
             + preprocessing.kgraph_build_elapsed_ms
         )
         refresh_component_total_ms = assembly_elapsed_ms + scan_cache_elapsed_ms
@@ -10178,6 +11286,11 @@ def materialize_positive_sufficient_class_inferences(
             ("reflexive", "reflexive", preprocessing.reflexive_elapsed_ms, "host_runtime"),
             ("target_roles", "target roles", preprocessing.target_role_elapsed_ms, "host_runtime"),
             ("schema_individual_import", "schema individual import", preprocessing.schema_individual_import_elapsed_ms, "host_runtime"),
+            ("native_abox_alignment", "fastkg vocabulary alignment", preprocessing.native_abox_alignment_elapsed_ms, "host_runtime"),
+            ("native_abox_hierarchy", "fastkg native hierarchy", preprocessing.native_abox_hierarchy_elapsed_ms, "host_runtime"),
+            ("native_abox_domain_range", "fastkg native domain/range", preprocessing.native_abox_domain_range_elapsed_ms, "host_runtime"),
+            ("native_abox_reflexive", "fastkg native reflexive properties", preprocessing.native_abox_reflexive_elapsed_ms, "host_runtime"),
+            ("native_abox_target_roles", "fastkg native target roles", preprocessing.native_abox_target_role_elapsed_ms, "host_runtime"),
         ):
             if child_elapsed:
                 dataset_assembly.add_child(

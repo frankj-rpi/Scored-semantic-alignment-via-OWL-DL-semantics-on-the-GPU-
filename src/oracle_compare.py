@@ -47,6 +47,8 @@ from .ontology_parse import (
     compile_class_to_dag,
     compile_sufficient_condition_dag,
     describe_rdflib_graph_load_source,
+    load_data_graph,
+    attach_fastkg_native_store_if_available,
     load_rdflib_graph,
     materialize_positive_sufficient_class_inferences,
     materialize_negative_class_blockers,
@@ -4688,6 +4690,21 @@ def print_comparison_report(
 ) -> None:
     print("=== Oracle Comparison ===")
     print(f"Engine time: {_format_elapsed_seconds(engine_result.elapsed_ms)}")
+    if engine_result.dataset is not None and engine_result.dataset.preprocessing_timings is not None:
+        native_timings = engine_result.dataset.preprocessing_timings
+        print("Native ABox lowering: " + ("yes" if native_timings.used_native_abox_lowering else "no"))
+        if not native_timings.used_native_abox_lowering and native_timings.native_abox_fallback_reasons:
+            print("Native ABox fallback: " + "; ".join(native_timings.native_abox_fallback_reasons))
+    if engine_result.stratified_iteration_timings:
+        native_iterations = engine_result.stratified_iteration_timings
+        all_native = all(timing.native_abox_lowering_all_native is True for timing in native_iterations)
+        print("Native ABox lowering across dataset-build iterations: " + ("yes" if all_native else "no"))
+        for timing in native_iterations:
+            if timing.native_abox_lowering_all_native is False and timing.native_abox_fallback_reasons:
+                print(
+                    f"Native ABox fallback (iteration {timing.iteration}): "
+                    + "; ".join(timing.native_abox_fallback_reasons)
+                )
     print(f"Engine threshold: {threshold}")
     if show_timing_breakdown:
         print(format_engine_timing_breakdown(engine_result, verbose=verbose))
@@ -4790,6 +4807,7 @@ def run_oracle_comparison(
     timing_csv: Optional[str] = None,
     graph_load_cache: str = "on",
     graph_load_cache_dir: Optional[str] = None,
+    data_loader: str = "auto",
     super_dag: str = "auto",
     verbose: bool = False,
 ) -> None:
@@ -4874,10 +4892,12 @@ def run_oracle_comparison(
     )
     _progress(f"Loading data graph from {data_load_source}...")
     load_data_t0 = perf_counter()
-    data_graph = load_rdflib_graph(
-        data_paths,
-        cache_mode=graph_load_cache,
-        cache_dir=graph_load_cache_dir,
+    data_graph = load_data_graph(data_paths, data_loader=data_loader)
+    attach_fastkg_native_store_if_available(
+        data_graph,
+        schema_paths=schema_paths,
+        data_paths=data_paths,
+        data_loader=data_loader,
     )
     data_load_elapsed_ms = (perf_counter() - load_data_t0) * 1000.0
     _progress("Finished loading data graph.")
@@ -5042,6 +5062,7 @@ def main() -> None:
     )
     parser.add_argument("--schema", nargs="+", required=True, help="Schema / ontology RDF files.")
     parser.add_argument("--data", nargs="+", required=True, help="Instance data RDF files.")
+    parser.add_argument("--data-loader", choices=["auto", "fastkg", "rdflib"], default="auto")
     parser.add_argument(
         "--target-class",
         nargs="+",
@@ -5371,6 +5392,7 @@ def main() -> None:
         timing_csv=args.timing_csv,
         graph_load_cache=args.graph_load_cache,
         graph_load_cache_dir=args.graph_load_cache_dir,
+        data_loader=args.data_loader,
         super_dag=args.super_dag,
         verbose=args.verbose,
         max_diff_items=args.max_diff_items,

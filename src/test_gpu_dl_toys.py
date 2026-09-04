@@ -9,6 +9,7 @@ from time import perf_counter
 from typing import Dict, List, Optional, Sequence, Set
 
 from rdflib import Graph
+from rdflib.namespace import RDF
 from rdflib.term import Identifier, URIRef
 
 from .oracle_compare import (
@@ -26,8 +27,18 @@ from .oracle_compare import (
     run_owlapi_reasoner_queries,
     validate_owlapi_reasoner_backend,
 )
-from .ontology_parse import aggregate_rdflib_graphs, load_rdflib_graph
+from .ontology_parse import aggregate_rdflib_graphs, load_rdflib_graph, load_data_graph, _copy_graph, _materialize_sameas_closure_in_place
+from .rdf_adapter import NativeABoxAdapter
 from .ontology_parse import collect_negative_fragment_support_status
+from .native_preprocessing_parity import (
+    assert_combined_file_explicit_sameas_parity,
+    assert_combined_file_domain_range_parity,
+    assert_combined_file_hierarchy_parity,
+    assert_combined_file_kgraph_lowering_parity,
+    assert_combined_file_schema_individual_import_parity,
+    assert_combined_file_initial_parity,
+    assert_combined_file_sameas_component_parity,
+)
 
 
 DEFAULT_MODES: tuple[str, ...] = (
@@ -531,7 +542,53 @@ def main() -> None:
         default=[],
         help="Optional subset of toy case names to run.",
     )
+    parser.add_argument(
+        "--check-native-initial-parity",
+        action="store_true",
+        help="Validate fastkg's combined native ABox role-view against rdflib before running each selected toy.",
+    )
+    parser.add_argument(
+        "--check-native-sameas-parity",
+        action="store_true",
+        help="Also validate the explicit owl:sameAs preprocessing checkpoint for each selected toy.",
+    )
+    parser.add_argument(
+        "--check-native-sameas-components",
+        action="store_true",
+        help="Validate equality components without materializing their full closure.",
+    )
+    parser.add_argument(
+        "--check-native-hierarchy-parity",
+        action="store_true",
+        help="Validate class and property hierarchy preprocessing before final lowering.",
+    )
+    parser.add_argument(
+        "--check-native-domain-range-parity",
+        action="store_true",
+        help="Validate atomic and Horn-safe domain/range preprocessing before final lowering.",
+    )
+    parser.add_argument(
+        "--check-native-kgraph-lowering-parity",
+        action="store_true",
+        help="Validate aligned native hierarchy lowering into KGraph CSR and literal tensors.",
+    )
+    parser.add_argument(
+        "--check-native-schema-individual-parity",
+        action="store_true",
+        help="Validate provenance-split schema-individual import against rdflib.",
+    )
     args = parser.parse_args()
+
+    sameas_path = "data/toys/toy_sameas_native_data.ttl"
+    rd_graph = load_rdflib_graph(sameas_path)
+    expected = _copy_graph(rd_graph)
+    _materialize_sameas_closure_in_place(expected, ontology_graph=expected, singleton_nominals={}, has_key_axioms={})
+    native = load_data_graph(sameas_path, data_loader="fastkg")._fastkg_native_abox
+    adapter = NativeABoxAdapter(native)
+    adapter.materialize_sameas()
+    actual = {(s, RDF.type, cls) for s, cls in adapter.type_pairs()} | set(zip(adapter.edge_triples().subjects, adapter.edge_triples().predicates, adapter.edge_triples().objects))
+    if set(expected) != actual:
+        raise AssertionError("Native sameAs adapter diverged from rdflib preprocessing")
 
     ok, error_text, _classpath = validate_owlapi_reasoner_backend(
         reasoner_name="openllet",
@@ -550,6 +607,38 @@ def main() -> None:
     if not active_cases:
         print("No toy cases selected.", file=sys.stderr)
         raise SystemExit(2)
+
+    if args.check_native_initial_parity:
+        for toy_case in active_cases:
+            assert_combined_file_initial_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native initial ABox parity: {toy_case.name}")
+    if args.check_native_sameas_parity:
+        for toy_case in active_cases:
+            assert_combined_file_explicit_sameas_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native explicit sameAs parity: {toy_case.name}")
+    if args.check_native_sameas_components:
+        for toy_case in active_cases:
+            report = assert_combined_file_sameas_component_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native sameAs components: {toy_case.name} ({report.nontrivial_components} components, largest={report.largest_component})")
+    if args.check_native_hierarchy_parity:
+        for toy_case in active_cases:
+            assert_combined_file_hierarchy_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native hierarchy parity: {toy_case.name}")
+    if args.check_native_domain_range_parity:
+        for toy_case in active_cases:
+            for consequence_mode in ("atomic", "horn"):
+                assert_combined_file_domain_range_parity(
+                    [toy_case.schema], [toy_case.data], consequence_mode=consequence_mode,
+                )
+                print(f"PASS native {consequence_mode} domain/range parity: {toy_case.name}")
+    if args.check_native_kgraph_lowering_parity:
+        for toy_case in active_cases:
+            assert_combined_file_kgraph_lowering_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native KGraph lowering parity: {toy_case.name}")
+    if args.check_native_schema_individual_parity:
+        for toy_case in active_cases:
+            imported = assert_combined_file_schema_individual_import_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native schema-individual import parity: {toy_case.name} ({imported} imported assertions)")
 
     t0 = perf_counter()
     total = 0

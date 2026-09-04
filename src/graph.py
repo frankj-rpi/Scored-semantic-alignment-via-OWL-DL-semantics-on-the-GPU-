@@ -21,6 +21,7 @@ class KGraph:
     dst_index_p: Optional[list[torch.Tensor]] = None
     sameas_canonical_node_idx: Optional[torch.Tensor] = None  # [num_nodes], canonical representative index per node
     different_from_pairs: Optional[frozenset[tuple[int, int]]] = None  # undirected certified distinctness pairs
+    different_from_pair_codes: Optional[torch.Tensor] = None  # sorted min(i,j)*N+max(i,j), device-resident lookup index
     unique_name_assumption_for_cardinality: bool = False
     segment_layout_cache: dict[tuple[int, str], tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int]] = field(default_factory=dict)
     transitive_prop_family_indices: Optional[list[tuple[int, ...]]] = None
@@ -62,6 +63,11 @@ def prepare_kgraph_for_device(
             for family in transitive_prop_families
         ]
     )
+    different_from_pair_codes = (
+        None
+        if graph.different_from_pair_codes is None
+        else graph.different_from_pair_codes.to(target_device)
+    )
 
     nodes = torch.arange(graph.num_nodes, device=target_device, dtype=torch.long)
     src_index_p: list[torch.Tensor] = []
@@ -85,6 +91,7 @@ def prepare_kgraph_for_device(
         dst_index_p=dst_index_p,
         sameas_canonical_node_idx=sameas_canonical_node_idx,
         different_from_pairs=graph.different_from_pairs,
+        different_from_pair_codes=different_from_pair_codes,
         unique_name_assumption_for_cardinality=graph.unique_name_assumption_for_cardinality,
         segment_layout_cache={},
         transitive_prop_family_indices=transitive_prop_family_indices,

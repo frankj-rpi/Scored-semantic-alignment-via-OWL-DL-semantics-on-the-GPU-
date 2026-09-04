@@ -35,7 +35,9 @@ from .oracle_compare import (
 )
 from .ontology_parse import (
     aggregate_rdflib_graphs,
+    attach_fastkg_native_store_if_available,
     collect_named_class_terms,
+    load_data_graph,
     load_rdflib_graph,
 )
 
@@ -455,6 +457,7 @@ def run_paper_benchmark(
     javac_command: str = "javac",
     graph_load_cache: str = "on",
     graph_load_cache_dir: Optional[str] = None,
+    data_loader: str = "auto",
 ) -> None:
     start_t0 = perf_counter()
     benchmark_id = _build_benchmark_id(
@@ -535,10 +538,12 @@ def run_paper_benchmark(
             cache_dir=graph_load_cache_dir,
         )
         _progress(start_t0, f"Loading dataset {dataset_name} from {data_load_source}...")
-        data_graph = load_rdflib_graph(
-            dataset_path,
-            cache_mode=graph_load_cache,
-            cache_dir=graph_load_cache_dir,
+        data_graph = load_data_graph(dataset_path, data_loader=data_loader)
+        attach_fastkg_native_store_if_available(
+            data_graph,
+            schema_paths=schema_paths,
+            data_paths=[dataset_path],
+            data_loader=data_loader,
         )
         _progress(start_t0, f"Finished loading dataset {dataset_name}.")
 
@@ -839,6 +844,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Long-running benchmark harness for paper-quality measurements.")
     parser.add_argument("--schema", nargs="+", required=True, help="Schema / ontology RDF files.")
     parser.add_argument("--datasets", nargs="+", required=True, help="Dataset RDF files to benchmark.")
+    parser.add_argument("--data-loader", choices=["auto", "fastkg", "rdflib"], default="auto")
     parser.add_argument("-k", type=int, required=True, help="Number of repetitions per configuration.")
     parser.add_argument("--reasoners", nargs="*", default=["elk", "openllet"], choices=["elk", "openllet"], help="Reasoners to benchmark.")
     parser.add_argument(
@@ -898,6 +904,7 @@ def main() -> None:
         javac_command=args.javac_command,
         graph_load_cache=args.graph_load_cache,
         graph_load_cache_dir=args.graph_load_cache_dir,
+        data_loader=args.data_loader,
     )
 
 
