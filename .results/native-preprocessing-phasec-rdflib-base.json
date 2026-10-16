@@ -1,0 +1,33 @@
+[
+  {
+    "loader": "rdflib",
+    "profile": "base",
+    "python_traced_peak_mib": null,
+    "used_native_abox_lowering": false,
+    "fallback_reasons": [
+      "no fastkg native ABox source is attached",
+      "schema-individual import lacks native provenance"
+    ],
+    "wall_ms": 10317.955800011987,
+    "process_rss_before_mib": 369.13671875,
+    "process_rss_after_mib": 513.61328125,
+    "process_peak_rss_mib": 552.55078125,
+    "native_abox_alignment_elapsed_ms": 0.0,
+    "native_abox_hierarchy_elapsed_ms": 0.0,
+    "native_abox_domain_range_elapsed_ms": 0.0,
+    "native_abox_reflexive_elapsed_ms": 0.0,
+    "native_abox_target_role_elapsed_ms": 0.0,
+    "hierarchy_elapsed_ms": 0.0,
+    "atomic_domain_range_elapsed_ms": 0.0,
+    "horn_safe_domain_range_elapsed_ms": 0.0,
+    "sameas_elapsed_ms": 0.0,
+    "reflexive_elapsed_ms": 0.0,
+    "target_role_elapsed_ms": 0.0,
+    "kgraph_build_elapsed_ms": 25.475600006757304,
+    "wall_ms_min": 10317.955800011987,
+    "wall_ms_max": 10317.955800011987,
+    "wall_ms_stdev": 0.0,
+    "runs": 1,
+    "native_fallback_rate": 1.0
+  }
+]

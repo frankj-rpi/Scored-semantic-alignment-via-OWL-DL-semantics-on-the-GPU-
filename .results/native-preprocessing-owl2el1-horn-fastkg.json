@@ -1,0 +1,24 @@
+[
+  {
+    "loader": "fastkg",
+    "profile": "horn_domain_range",
+    "used_native_abox_lowering": true,
+    "fallback_reasons": [],
+    "wall_ms": 19598.017600132152,
+    "python_traced_peak_mib": 111.06099128723145,
+    "native_abox_alignment_elapsed_ms": 2517.4020000267774,
+    "native_abox_hierarchy_elapsed_ms": 0.0,
+    "native_abox_domain_range_elapsed_ms": 90.7831999938935,
+    "native_abox_reflexive_elapsed_ms": 0.0,
+    "native_abox_target_role_elapsed_ms": 0.0,
+    "hierarchy_elapsed_ms": 0.0,
+    "atomic_domain_range_elapsed_ms": 0.0,
+    "horn_safe_domain_range_elapsed_ms": 0.0,
+    "sameas_elapsed_ms": 0.0,
+    "reflexive_elapsed_ms": 0.0,
+    "target_role_elapsed_ms": 0.0,
+    "kgraph_build_elapsed_ms": 77.48780003748834,
+    "runs": 1,
+    "native_fallback_rate": 0.0
+  }
+]

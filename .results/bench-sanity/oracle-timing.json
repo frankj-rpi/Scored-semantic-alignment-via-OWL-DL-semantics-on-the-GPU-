@@ -1,0 +1,912 @@
+{
+  "tree": {
+    "name": "engine_total",
+    "label": "engine_total",
+    "inclusive_ms": 1439.2015999183059,
+    "self_ms": 0.44009985867887735,
+    "percent_of_parent": 100.0,
+    "percent_of_root": 100.0,
+    "meta": {
+      "device": "cpu"
+    },
+    "children": [
+      {
+        "name": "stratified_execution",
+        "label": "stratified execution",
+        "inclusive_ms": 1413.1738001015037,
+        "self_ms": 0.948200118727982,
+        "percent_of_parent": 98.19151119493755,
+        "percent_of_root": 98.19151119493755,
+        "meta": {
+          "category": "host_runtime"
+        },
+        "children": [
+          {
+            "name": "positive_reasoning",
+            "label": "positive_reasoning",
+            "inclusive_ms": 1332.811399945058,
+            "self_ms": 0.9796997765079141,
+            "percent_of_parent": 94.31333922616783,
+            "percent_of_root": 92.607693044582,
+            "meta": {
+              "category": "host_runtime",
+              "device": "cpu"
+            },
+            "children": [
+              {
+                "name": "schema_setup",
+                "label": "schema_setup",
+                "inclusive_ms": 68.67090007290244,
+                "self_ms": -0.4771997919306159,
+                "percent_of_parent": 5.152334386975775,
+                "percent_of_root": 4.771458013720972,
+                "meta": {
+                  "category": "tbox_cacheable"
+                },
+                "children": [
+                  {
+                    "name": "rule_extraction",
+                    "label": "rule extraction",
+                    "inclusive_ms": 23.8464999711141,
+                    "self_ms": 23.8464999711141,
+                    "percent_of_parent": 34.72577168174316,
+                    "percent_of_root": 1.6569256157349819,
+                    "meta": {
+                      "category": "tbox_cacheable"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "rule_index",
+                    "label": "rule index",
+                    "inclusive_ms": 0.08539995178580284,
+                    "self_ms": 0.08539995178580284,
+                    "percent_of_parent": 0.12436119476392547,
+                    "percent_of_root": 0.005933842193522467,
+                    "meta": {
+                      "category": "tbox_cacheable"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "schema_cache",
+                    "label": "schema cache / compile context",
+                    "inclusive_ms": 44.53830001875758,
+                    "self_ms": 44.53830001875758,
+                    "percent_of_parent": 64.8576033974723,
+                    "percent_of_root": 3.0946533148160573,
+                    "meta": {
+                      "category": "tbox_cacheable"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "initial_ontology_merge",
+                    "label": "initial ontology merge",
+                    "inclusive_ms": 0.07730000652372837,
+                    "self_ms": 0.07730000652372837,
+                    "percent_of_parent": 0.11256588517358167,
+                    "percent_of_root": 0.00537103394883081,
+                    "meta": {
+                      "category": "abox_once"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "preprocessing_plan",
+                    "label": "preprocessing plan",
+                    "inclusive_ms": 0.09899993892759085,
+                    "self_ms": 0.09899993892759085,
+                    "percent_of_parent": 0.14416578029775418,
+                    "percent_of_root": 0.006878809677060562,
+                    "meta": {
+                      "category": "abox_once"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "dependency_closure",
+                    "label": "dependency closure",
+                    "inclusive_ms": 0.5015999777242541,
+                    "self_ms": 0.5015999777242541,
+                    "percent_of_parent": 0.7304403716738026,
+                    "percent_of_root": 0.0348526556496829,
+                    "meta": {
+                      "category": "tbox_cacheable"
+                    },
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "name": "iteration_1",
+                "label": "iteration_1",
+                "inclusive_ms": 1211.4800000563264,
+                "self_ms": 897.1687000012025,
+                "percent_of_parent": 90.89658147478832,
+                "percent_of_root": 84.17722716019036,
+                "meta": {
+                  "category": "host_runtime",
+                  "iteration": 1
+                },
+                "children": [
+                  {
+                    "name": "dataset_refresh",
+                    "label": "dataset_refresh",
+                    "inclusive_ms": 191.06310000643134,
+                    "self_ms": 191.06310000643134,
+                    "percent_of_parent": 15.77104863452538,
+                    "percent_of_root": 13.27563143462853,
+                    "meta": {
+                      "category": "host_runtime"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "reasoner_setup",
+                    "label": "reasoner setup",
+                    "inclusive_ms": 11.338899959810078,
+                    "self_ms": 11.338899959810078,
+                    "percent_of_parent": 0.9359543665007173,
+                    "percent_of_root": 0.7878604332050294,
+                    "meta": {
+                      "category": "host_runtime",
+                      "device": "cpu"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "dag_compile",
+                    "label": "dag compile",
+                    "inclusive_ms": 15.053399954922497,
+                    "self_ms": 15.053399954922497,
+                    "percent_of_parent": 1.2425628119508871,
+                    "percent_of_root": 1.0459549208239471,
+                    "meta": {
+                      "category": "host_runtime",
+                      "device": "cpu"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "super_dag_group_1",
+                    "label": "super-DAG group 1 (cyclic scc, 1 targets)",
+                    "inclusive_ms": 3.288600011728704,
+                    "self_ms": 0.34879997838288546,
+                    "percent_of_parent": 0.27145309964471587,
+                    "percent_of_root": 0.2285016923213104,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 2.9398000333458185,
+                        "self_ms": 2.9398000333458185,
+                        "percent_of_parent": 89.39366365204343,
+                        "percent_of_root": 0.20426603427293938,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_2",
+                    "label": "super-DAG group 2 (cyclic scc, 1 targets)",
+                    "inclusive_ms": 3.091100021265447,
+                    "self_ms": 0.31999999191612005,
+                    "percent_of_parent": 0.255150726476849,
+                    "percent_of_root": 0.21477880662729315,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (2 passes)",
+                        "inclusive_ms": 2.2995000472292304,
+                        "self_ms": 2.2995000472292304,
+                        "percent_of_parent": 74.39099451359233,
+                        "percent_of_root": 0.15977609025446873,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 0.4715999821200967,
+                        "self_ms": 0.4715999821200967,
+                        "percent_of_parent": 15.256704049551628,
+                        "percent_of_root": 0.03276816688828489,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_3",
+                    "label": "super-DAG group 3 (acyclic batch, 10 targets)",
+                    "inclusive_ms": 5.227499990724027,
+                    "self_ms": 0.3304999554529786,
+                    "percent_of_parent": 0.4314970111335706,
+                    "percent_of_root": 0.3632222192513376,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 4.712000023573637,
+                        "self_ms": 4.712000023573637,
+                        "percent_of_parent": 90.13869023309186,
+                        "percent_of_root": 0.32740375106872494,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 0.18500001169741154,
+                        "self_ms": 0.18500001169741154,
+                        "percent_of_parent": 3.5389767962828516,
+                        "percent_of_root": 0.012854350058248462,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_4",
+                    "label": "super-DAG group 4 (acyclic batch, 5 targets)",
+                    "inclusive_ms": 11.319800047203898,
+                    "self_ms": 0.3677000058814883,
+                    "percent_of_parent": 0.934377789701654,
+                    "percent_of_root": 0.786533314571527,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 10.799000039696693,
+                        "self_ms": 10.799000039696693,
+                        "percent_of_parent": 95.3992119530782,
+                        "percent_of_root": 0.7503465838496624,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 0.1531000016257167,
+                        "self_ms": 0.1531000016257167,
+                        "percent_of_parent": 1.3524974026686443,
+                        "percent_of_root": 0.0106378426507035,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_5",
+                    "label": "super-DAG group 5 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.4765000194311142,
+                    "self_ms": 0.11969998013228178,
+                    "percent_of_parent": 0.03933205826005876,
+                    "percent_of_root": 0.03310863602834808,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.3568000392988324,
+                        "self_ms": 0.3568000392988324,
+                        "percent_of_parent": 74.87933363041837,
+                        "percent_of_root": 0.024791526032147657,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_6",
+                    "label": "super-DAG group 6 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.5499999970197678,
+                    "self_ms": 0.1311999512836337,
+                    "percent_of_parent": 0.04539901583139599,
+                    "percent_of_root": 0.03821563268488499,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.32110000029206276,
+                        "self_ms": 0.32110000029206276,
+                        "percent_of_parent": 58.38181855126846,
+                        "percent_of_root": 0.0223109813323088,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 0.09770004544407129,
+                        "self_ms": 0.09770004544407129,
+                        "percent_of_parent": 17.763644722448937,
+                        "percent_of_root": 0.006788489218579043,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_7",
+                    "label": "super-DAG group 7 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.6762000266462564,
+                    "self_ms": 0.12190011329948902,
+                    "percent_of_parent": 0.0558160288749973,
+                    "percent_of_root": 0.046984385417903916,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.46659994404762983,
+                        "self_ms": 0.46659994404762983,
+                        "percent_of_parent": 69.00324248163989,
+                        "percent_of_root": 0.032420749398424493,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 0.08769996929913759,
+                        "self_ms": 0.08769996929913759,
+                        "percent_of_parent": 12.969530589062883,
+                        "percent_of_root": 0.00609365423885825,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_8",
+                    "label": "super-DAG group 8 (cyclic scc, 11 targets)",
+                    "inclusive_ms": 69.18760004919022,
+                    "self_ms": 1.7202000599354506,
+                    "percent_of_parent": 5.710998121799239,
+                    "percent_of_root": 4.80735986210115,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (3 passes)",
+                        "inclusive_ms": 63.88080003671348,
+                        "self_ms": 63.88080003671348,
+                        "percent_of_parent": 92.32983943841992,
+                        "percent_of_root": 4.438627641905038,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (2 passes)",
+                        "inclusive_ms": 3.5865999525412917,
+                        "self_ms": 3.5865999525412917,
+                        "percent_of_parent": 5.183876807392266,
+                        "percent_of_root": 0.24920761293934635,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_9",
+                    "label": "super-DAG group 9 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 3.0385999707505107,
+                    "self_ms": 0.22689986508339643,
+                    "percent_of_parent": 0.25081717986340957,
+                    "percent_of_root": 0.21113094725040554,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.8640000596642494,
+                        "self_ms": 0.8640000596642494,
+                        "percent_of_parent": 28.434149541930264,
+                        "percent_of_root": 0.0600332892704742,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      },
+                      {
+                        "name": "assertion_update_total",
+                        "label": "assertion update total (1 passes)",
+                        "inclusive_ms": 1.9477000460028648,
+                        "self_ms": 1.9477000460028648,
+                        "percent_of_parent": 64.0986001695313,
+                        "percent_of_root": 0.13533198171218147,
+                        "meta": {
+                          "category": "host_runtime"
+                        },
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "iteration_2",
+                "label": "iteration_2",
+                "inclusive_ms": 51.680800039321184,
+                "self_ms": 0.202000024728477,
+                "percent_of_parent": 3.8775778809703767,
+                "percent_of_root": 3.5909354215736538,
+                "meta": {
+                  "category": "host_runtime",
+                  "iteration": 2
+                },
+                "children": [
+                  {
+                    "name": "reasoner_setup",
+                    "label": "reasoner setup",
+                    "inclusive_ms": 0.007200054824352264,
+                    "self_ms": 0.007200054824352264,
+                    "percent_of_parent": 0.013931778956351533,
+                    "percent_of_root": 0.0005002811853989716,
+                    "meta": {
+                      "category": "host_runtime",
+                      "device": "cpu"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "dag_compile",
+                    "label": "dag compile",
+                    "inclusive_ms": 0.02280005719512701,
+                    "self_ms": 0.02280005719512701,
+                    "percent_of_parent": 0.04411707477008803,
+                    "percent_of_root": 0.0015842156648812244,
+                    "meta": {
+                      "category": "host_runtime",
+                      "device": "cpu"
+                    },
+                    "children": []
+                  },
+                  {
+                    "name": "super_dag_group_1",
+                    "label": "super-DAG group 1 (cyclic scc, 1 targets)",
+                    "inclusive_ms": 1.6114999307319522,
+                    "self_ms": 0.18620002083480358,
+                    "percent_of_parent": 3.1181791487474015,
+                    "percent_of_root": 0.11197179956049427,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 1.4252999098971486,
+                        "self_ms": 1.4252999098971486,
+                        "percent_of_parent": 88.4455458369005,
+                        "percent_of_root": 0.09903406930467933,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_2",
+                    "label": "super-DAG group 2 (cyclic scc, 1 targets)",
+                    "inclusive_ms": 1.0513999732211232,
+                    "self_ms": 0.12219988275319338,
+                    "percent_of_parent": 2.0344111786604864,
+                    "percent_of_root": 0.07305439163497347,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.9292000904679298,
+                        "self_ms": 0.9292000904679298,
+                        "percent_of_parent": 88.37741241529467,
+                        "percent_of_root": 0.06456358098272504,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_3",
+                    "label": "super-DAG group 3 (acyclic batch, 10 targets)",
+                    "inclusive_ms": 6.75309996586293,
+                    "self_ms": 0.4094999749213457,
+                    "percent_of_parent": 13.066941612213537,
+                    "percent_of_root": 0.4692254348693233,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 6.343599990941584,
+                        "self_ms": 6.343599990941584,
+                        "percent_of_parent": 93.93611856789657,
+                        "percent_of_root": 0.4407721608495758,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_4",
+                    "label": "super-DAG group 4 (acyclic batch, 5 targets)",
+                    "inclusive_ms": 17.498799948953092,
+                    "self_ms": 0.5262999329715967,
+                    "percent_of_parent": 33.85938285715233,
+                    "percent_of_root": 1.2158685725437204,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 16.972500015981495,
+                        "self_ms": 16.972500015981495,
+                        "percent_of_parent": 96.99236556502788,
+                        "percent_of_root": 1.1792996906718916,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_5",
+                    "label": "super-DAG group 5 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 1.0100000072270632,
+                    "self_ms": 0.22209994494915009,
+                    "percent_of_parent": 1.9543041254365405,
+                    "percent_of_root": 0.07017779908557595,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.7879000622779131,
+                        "self_ms": 0.7879000622779131,
+                        "percent_of_parent": 78.0099065980285,
+                        "percent_of_root": 0.05474563551920989,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_6",
+                    "label": "super-DAG group 6 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.6520000752061605,
+                    "self_ms": 0.17250003293156624,
+                    "percent_of_parent": 1.2615905224185544,
+                    "percent_of_root": 0.04530290094474397,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.4795000422745943,
+                        "self_ms": 0.4795000422745943,
+                        "percent_of_parent": 73.54294278616115,
+                        "percent_of_root": 0.03331708652226432,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_7",
+                    "label": "super-DAG group 7 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.8646000642329454,
+                    "self_ms": 0.17060001846402884,
+                    "percent_of_parent": 1.6729618418738041,
+                    "percent_of_root": 0.060074979369257445,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.6940000457689166,
+                        "self_ms": 0.6940000457689166,
+                        "percent_of_parent": 80.26833150707877,
+                        "percent_of_root": 0.04822118359292475,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_8",
+                    "label": "super-DAG group 8 (cyclic scc, 11 targets)",
+                    "inclusive_ms": 21.398299955762923,
+                    "self_ms": 0.4016999155282974,
+                    "percent_of_parent": 41.40473819964491,
+                    "percent_of_root": 1.4868174102208869,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 20.996600040234625,
+                        "self_ms": 20.996600040234625,
+                        "percent_of_parent": 98.12274845964988,
+                        "percent_of_root": 1.4589061074853213,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  },
+                  {
+                    "name": "super_dag_group_9",
+                    "label": "super-DAG group 9 (acyclic batch, 1 targets)",
+                    "inclusive_ms": 0.6090999813750386,
+                    "self_ms": 0.11849997099488974,
+                    "percent_of_parent": 1.17858078998701,
+                    "percent_of_root": 0.04232207505950614,
+                    "meta": {
+                      "category": "host_runtime",
+                      "notes": "super_dag_group"
+                    },
+                    "children": [
+                      {
+                        "name": "dag_eval_total",
+                        "label": "dag eval total (1 passes)",
+                        "inclusive_ms": 0.4906000103801489,
+                        "self_ms": 0.4906000103801489,
+                        "percent_of_parent": 80.54507065861716,
+                        "percent_of_root": 0.03408834526087221,
+                        "meta": {
+                          "category": "device_runtime",
+                          "device": "cpu"
+                        },
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "negative_reasoning",
+            "label": "negative_reasoning",
+            "inclusive_ms": 0.006500049494206905,
+            "self_ms": 0.003500026650726795,
+            "percent_of_parent": 0.0004599610814848129,
+            "percent_of_root": 0.00045164273681851596,
+            "meta": {
+              "category": "host_runtime"
+            },
+            "children": [
+              {
+                "name": "negative_blocker",
+                "label": "negative/blocker",
+                "inclusive_ms": 0.00300002284348011,
+                "self_ms": 0.00300002284348011,
+                "percent_of_parent": 46.15384615384615,
+                "percent_of_root": 0.00020845049391623812,
+                "meta": {
+                  "category": "host_runtime"
+                },
+                "children": []
+              }
+            ]
+          },
+          {
+            "name": "assignment_reporting",
+            "label": "assignment_reporting",
+            "inclusive_ms": 79.40769998822361,
+            "self_ms": 0.03029999788850546,
+            "percent_of_parent": 5.619103607958201,
+            "percent_of_root": 5.517482748263417,
+            "meta": {
+              "category": "host_runtime"
+            },
+            "children": [
+              {
+                "name": "assignment_status",
+                "label": "assignment status",
+                "inclusive_ms": 57.231899932958186,
+                "self_ms": 57.231899932958186,
+                "percent_of_parent": 72.07348902114762,
+                "percent_of_root": 3.976642322813348,
+                "meta": {
+                  "category": "host_runtime"
+                },
+                "children": []
+              },
+              {
+                "name": "conflict_policy",
+                "label": "conflict policy",
+                "inclusive_ms": 22.14550005737692,
+                "self_ms": 22.14550005737692,
+                "percent_of_parent": 27.888353472851072,
+                "percent_of_root": 1.5387350916392797,
+                "meta": {
+                  "category": "host_runtime"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stratified_result_marshalling",
+        "label": "stratified result marshalling",
+        "inclusive_ms": 25.161399971693754,
+        "self_ms": 0.044199987314641476,
+        "percent_of_parent": 1.748288771574601,
+        "percent_of_root": 1.748288771574601,
+        "meta": {
+          "category": "host_runtime"
+        },
+        "children": [
+          {
+            "name": "result_projection",
+            "label": "result projection",
+            "inclusive_ms": 25.117199984379113,
+            "self_ms": 25.117199984379113,
+            "percent_of_parent": 99.82433414927482,
+            "percent_of_root": 1.7452176252308815,
+            "meta": {
+              "category": "host_runtime"
+            },
+            "children": []
+          }
+        ]
+      },
+      {
+        "name": "engine_postprocess",
+        "label": "engine postprocess",
+        "inclusive_ms": 0.4262999864295125,
+        "self_ms": 0.01079996582120657,
+        "percent_of_parent": 0.029620588696796252,
+        "percent_of_root": 0.029620588696796252,
+        "meta": {
+          "category": "host_runtime"
+        },
+        "children": [
+          {
+            "name": "dag_stats",
+            "label": "dag stats",
+            "inclusive_ms": 0.41550002060830593,
+            "self_ms": 0.41550002060830593,
+            "percent_of_parent": 97.46658077292895,
+            "percent_of_root": 0.02887017500757998,
+            "meta": {
+              "category": "host_runtime"
+            },
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "summary": {
+    "root_elapsed_ms": 1439.2015999183059,
+    "category_totals_ms": {
+      "host_runtime": 1234.3317995546386,
+      "tbox_cacheable": 68.97179991938174,
+      "abox_once": 0.17629994545131922,
+      "device_runtime": 135.758800432086
+    },
+    "reconciliation_residual_ms": 0.44009985867887735,
+    "warnings": []
+  }
+}
