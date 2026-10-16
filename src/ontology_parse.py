@@ -2645,33 +2645,22 @@ def _attach_fastkg_combined_store(
 
 
 def load_fastkg_combined_graphs(schema_paths, data_paths) -> tuple[Graph, Graph]:
-    """Parse schema and data once with fastkg and expose compatibility views.
+    """Parse schema and data once with fastkg and expose read-only native views.
 
-    The returned graphs are solely for remaining RDFLib-compatible code.  Their
-    backing ``NativeRDFStore`` is parser-global and attached to the data graph,
-    allowing normal lowering and native schema compilation to retain stable
-    IDs without a second parser invocation.
+    The returned objects implement the narrow read-only graph protocol used by
+    the shared fastkg runner.  They deliberately avoid rebuilding RDFLib
+    stores through ``native_abox_to_rdflib_graph()``; the parser-global store
+    remains attached for native lowering and schema compilation.
     """
     from fastkg import load_files
-    from .fastkg_bridge import native_abox_to_rdflib_graph
     from .native_rdf_store import NativeRDFStore
+    from .native_schema import NativeRDFReader
 
     schema_list, data_list = _ensure_sequence(schema_paths), _ensure_sequence(data_paths)
     store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
     split = len(schema_list)
-    native = store.abox
-    schema_abox = subset_native_abox(
-        native,
-        type_mask=store.type_file_ids < split,
-        edge_mask=store.edge_file_ids < split,
-    )
-    data_abox = subset_native_abox(
-        native,
-        type_mask=store.type_file_ids >= split,
-        edge_mask=store.edge_file_ids >= split,
-    )
-    schema_graph = native_abox_to_rdflib_graph(schema_abox)
-    data_graph = native_abox_to_rdflib_graph(data_abox)
+    schema_graph = NativeRDFReader(store, file_ids=range(split))
+    data_graph = NativeRDFReader(store, file_ids=range(split, len(schema_list) + len(data_list)))
     _attach_fastkg_combined_store(
         data_graph,
         store=store,
@@ -2732,7 +2721,10 @@ def _load_fastkg_native_runtime_dataset(
     overlay = store.mutable_abox_view(file_ids=data_file_ids)
     if import_schema_individuals:
         t0 = perf_counter()
-        overlay.add_schema_individual_closure(schema_file_ids)
+        overlay.add_schema_individual_closure(
+            schema_file_ids,
+            include_all_schema_individuals=True,
+        )
         timings.schema_individual_import_elapsed_ms = (perf_counter() - t0) * 1000.0
     native_abox = overlay.native_abox()
     if extra_schema_class_terms:
@@ -2951,6 +2943,13 @@ def aggregate_rdflib_graphs(graphs: Sequence[Graph]) -> Graph:
         return Graph()
     if len(live_graphs) == 1:
         return live_graphs[0]
+    # The shared fastkg path supplies native read-only graph protocol views.
+    # Keep their aggregate native as well: RDFLib's ReadOnlyGraphAggregate
+    # asserts that every input is an actual ``Graph`` and would otherwise
+    # force the compatibility-store reconstruction we are removing.
+    from .native_schema import NativeRDFReader
+    if all(isinstance(graph, NativeRDFReader) for graph in live_graphs):
+        return NativeRDFReader.combine(live_graphs)
     return ReadOnlyGraphAggregate(live_graphs)
 
 
@@ -11637,6 +11636,91 @@ def compile_native_class_to_dag(
     )
 
 
+def compile_native_sufficient_class_to_dag(
+    native_store,
+    mapping: RDFKGraphMapping,
+    target_class: str | URIRef,
+    *,
+    schema_file_ids: Optional[Sequence[int]] = None,
+    rule_specs=None,
+    schema_maps=None,
+    **kwargs,
+) -> ConstraintDAG:
+    """Direct lowering of native sufficient-rule specs into a DAG.
+
+    Callers must supply the concrete dataset mapping because it may contain
+    appended anonymous-union helper classes not present in the parser store's
+    base mapping.  ``rule_specs`` and ``schema_maps`` permit a stratified
+    materializer to compile the schema once and reuse it for every target.
+    """
+    from .native_schema import (
+        compile_native_sufficient_rule_specs,
+        compile_native_sufficient_rule_specs_to_dag,
+        get_native_schema_maps,
+    )
+
+    target_term = URIRef(str(target_class))
+    if target_term not in mapping.class_to_idx:
+        raise KeyError(f"Target class {target_term.n3()} is not present in the concrete mapping.")
+    if rule_specs is None:
+        rule_specs = compile_native_sufficient_rule_specs(
+            native_store,
+            schema_file_ids=schema_file_ids,
+        )
+    if schema_maps is None:
+        schema_maps = get_native_schema_maps(
+            native_store,
+            schema_file_ids=schema_file_ids,
+        )
+    return compile_native_sufficient_rule_specs_to_dag(
+        mapping,
+        rule_specs,
+        schema_maps,
+        mapping.class_to_idx[target_term],
+        **kwargs,
+    )
+
+
+def _native_sufficient_target_is_supported(
+    rule_specs,
+    mapping: RDFKGraphMapping,
+    target_class: URIRef,
+) -> bool:
+    """Whether direct lowering has complete coverage for one rule target.
+
+    The native rule compiler deliberately records unsupported source shapes
+    instead of silently treating them as an empty antecedent.  They only
+    require the reader fallback when they can contribute to *this* consequent;
+    unrelated incomplete axioms must not disable direct lowering globally.
+    """
+    target_id = mapping.class_to_idx.get(target_class)
+    if target_id is None:
+        return False
+    concrete_helper_ids = {
+        virtual_id: mapping.class_to_idx.get(term)
+        for term, virtual_id in rule_specs.synthetic_helper_class_ids.items()
+    }
+    for marker in rule_specs.unsupported_axioms:
+        consequent_id = marker.consequent_class_id
+        if consequent_id is None:
+            continue
+        concrete_id = concrete_helper_ids.get(consequent_id, consequent_id)
+        if concrete_id == target_id:
+            return False
+    return True
+
+
+def _native_sufficient_class_term(rule_specs, mapping: RDFKGraphMapping, class_id: int) -> URIRef | None:
+    """Resolve an ID only at the graph-free API boundary or fallback seam."""
+    if 0 <= class_id < len(mapping.class_terms):
+        term = mapping.class_terms[class_id]
+        return term if isinstance(term, URIRef) else None
+    for helper_term, helper_id in rule_specs.synthetic_helper_class_ids.items():
+        if helper_id == class_id:
+            return helper_term
+    return None
+
+
 def compile_dataset_class_to_dag(
     dataset: ReasoningDataset,
     target_class: str | URIRef,
@@ -11649,7 +11733,16 @@ def compile_dataset_class_to_dag(
     compiler; file-backed ``auto``/``fastkg`` datasets use the same combined
     parser store that produced their KGraph.
     """
+    native_direct_sufficient_rules = bool(kwargs.pop("native_direct_sufficient_rules", False))
     if dataset.native_schema_store is not None and dataset.native_schema_file_ids is not None:
+        if native_direct_sufficient_rules:
+            return compile_native_sufficient_class_to_dag(
+                dataset.native_schema_store,
+                dataset.mapping,
+                target_class,
+                schema_file_ids=dataset.native_schema_file_ids,
+                **kwargs,
+            )
         return compile_native_class_to_dag(
             dataset.native_schema_store,
             target_class,
@@ -11779,24 +11872,88 @@ def materialize_native_runtime_sufficient_targets(
         raise KeyError("Target classes are absent from the native schema vocabulary: " + ", ".join(map(str, missing)))
 
     from .dag_reasoner import DAGReasoner
-    from .native_schema import native_schema_reader
+    from .native_schema import (
+        compile_native_sufficient_rule_specs,
+        compute_native_sufficient_rule_dependency_closure,
+        get_native_schema_maps,
+        index_native_sufficient_rule_specs,
+        native_schema_reader,
+    )
 
     compile_t0 = perf_counter()
-    reader = native_schema_reader(dataset.native_schema_store, schema_file_ids=dataset.native_schema_file_ids)
-    rule_set = collect_normalized_sufficient_condition_rules(reader)
-    antecedents = index_normalized_sufficient_rules_by_consequent(rule_set)
-    closure = compute_sufficient_rule_dependency_closure(rule_set, normalized_targets)
-    materialization_classes = sorted(
-        {
-            class_term
-            for class_term in closure.inferable_named_classes
-            if class_term in dataset.mapping.class_to_idx
-        } | set(normalized_targets),
-        key=str,
+    native_rule_specs = compile_native_sufficient_rule_specs(
+        dataset.native_schema_store,
+        schema_file_ids=dataset.native_schema_file_ids,
     )
-    compile_context = build_ontology_compile_context(reader)
-    dags = {
-        class_term: compile_sufficient_condition_dag(
+    native_schema_maps = get_native_schema_maps(
+        dataset.native_schema_store,
+        schema_file_ids=dataset.native_schema_file_ids,
+    )
+    native_rule_index = index_native_sufficient_rule_specs(native_rule_specs)
+    native_closure = compute_native_sufficient_rule_dependency_closure(
+        native_rule_specs,
+        [dataset.mapping.class_to_idx[target] for target in normalized_targets],
+        rule_index=native_rule_index,
+    )
+    native_closure_terms = [
+        _native_sufficient_class_term(native_rule_specs, dataset.mapping, class_id)
+        for class_id in native_closure.inferable_class_ids
+    ]
+    use_native_closure = (
+        all(term is not None and term in dataset.mapping.class_to_idx for term in native_closure_terms)
+        and all(
+            _native_sufficient_target_is_supported(native_rule_specs, dataset.mapping, term)
+            for term in native_closure_terms
+        )
+    )
+    reader = None
+    rule_set = None
+    antecedents = None
+    compile_context = None
+    if use_native_closure:
+        materialization_classes = sorted(
+            set(native_closure_terms) | set(normalized_targets),
+            key=str,
+        )
+    else:
+        # Unsupported markers must preserve the reference compiler's complete
+        # closure semantics.  Only that target-local case constructs the
+        # reader/index compatibility path.
+        reader = native_schema_reader(dataset.native_schema_store, schema_file_ids=dataset.native_schema_file_ids)
+        rule_set = collect_normalized_sufficient_condition_rules(reader)
+        antecedents = index_normalized_sufficient_rules_by_consequent(rule_set)
+        closure = compute_sufficient_rule_dependency_closure(rule_set, normalized_targets)
+        materialization_classes = sorted(
+            {
+                class_term
+                for class_term in closure.inferable_named_classes
+                if class_term in dataset.mapping.class_to_idx
+            } | set(normalized_targets),
+            key=str,
+        )
+        compile_context = build_ontology_compile_context(reader)
+    dags: Dict[URIRef, ConstraintDAG] = {}
+    for class_term in materialization_classes:
+        if _native_sufficient_target_is_supported(native_rule_specs, dataset.mapping, class_term):
+            try:
+                dags[class_term] = compile_native_sufficient_class_to_dag(
+                    dataset.native_schema_store,
+                    dataset.mapping,
+                    class_term,
+                    schema_file_ids=dataset.native_schema_file_ids,
+                    rule_specs=native_rule_specs,
+                    schema_maps=native_schema_maps,
+                )
+                continue
+            except ValueError:
+                # A missing concrete anonymous-helper vocabulary entry is a
+                # compatibility concern, not permission to weaken the rule.
+                # Retain the established reader compiler until the dataset
+                # builder has materialized that helper term.
+                pass
+        if reader is None or rule_set is None or antecedents is None or compile_context is None:
+            raise AssertionError("native sufficient closure selected an unavailable reader fallback")
+        dags[class_term] = compile_sufficient_condition_dag(
             reader,
             dataset.mapping,
             class_term,
@@ -11804,8 +11961,6 @@ def materialize_native_runtime_sufficient_targets(
             antecedents_by_consequent=antecedents,
             compile_context=compile_context,
         )
-        for class_term in materialization_classes
-    }
     dag_compile_elapsed_ms = (perf_counter() - compile_t0) * 1000.0
 
     reasoner = DAGReasoner(dataset.kg, device=device)
@@ -12467,7 +12622,14 @@ def materialize_positive_sufficient_class_inferences(
         | set(active_has_key_axioms.keys())
     )
     sameas_state: Optional[SameAsIncrementalState] = None
-    if target_terms:
+    # A fastkg candidate computes this target closure from native rule IDs
+    # below, after its structural store has been selected.  Avoid paying for a
+    # reader graph walk only to replace the result moments later.
+    shared_native_closure_candidate = (
+        getattr(data_graph, "_fastkg_native_store", None) is not None
+        and not include_type_edges
+    )
+    if target_terms and not shared_native_closure_candidate:
         t0 = perf_counter()
         closure = compute_sufficient_rule_dependency_closure(base_rule_set, target_terms)
         timings.dependency_closure_elapsed_ms = (perf_counter() - t0) * 1000.0
@@ -12518,6 +12680,120 @@ def materialize_positive_sufficient_class_inferences(
         getattr(data_graph, "_fastkg_native_store", None) is not None
         and not include_type_edges
     )
+    native_sufficient_rule_specs = None
+    native_sufficient_schema_maps = None
+    native_sufficient_store = None
+    native_sufficient_schema_file_ids = None
+    native_sufficient_rule_index = None
+    native_shared_closure_active = False
+    if fastkg_native_loop_candidate:
+        # The shared GPU-DL path still keeps reader-derived indexes for
+        # super-DAG and unsupported-shape compatibility during migration.
+        # Its target closure and per-target DAGs, however, now come from
+        # parser-global structural IDs.  Build these immutable artifacts once,
+        # outside the ABox fixpoint.
+        from .native_schema import (
+            compile_native_sufficient_rule_specs,
+            compute_native_sufficient_rule_dependency_closure,
+            get_native_schema_maps,
+            index_native_sufficient_rule_specs,
+        )
+
+        native_sufficient_store = getattr(data_graph, "_fastkg_native_store")
+        native_sufficient_schema_file_ids = getattr(data_graph, "_fastkg_schema_file_ids")
+        native_sufficient_rule_specs = compile_native_sufficient_rule_specs(
+            native_sufficient_store,
+            schema_file_ids=native_sufficient_schema_file_ids,
+        )
+        native_sufficient_schema_maps = get_native_schema_maps(
+            native_sufficient_store,
+            schema_file_ids=native_sufficient_schema_file_ids,
+        )
+        native_sufficient_rule_index = index_native_sufficient_rule_specs(
+            native_sufficient_rule_specs,
+        )
+
+        # Use the same ID-native target closure as the graph-free EL route.
+        # The shared path keeps the already-built reader indexes available for
+        # super-DAG and unsupported-shape fallback during this migration, but
+        # target selection and the closure passed to native preprocessing no
+        # longer need to walk reader rule objects for supported schemas.
+        native_mapping = native_sufficient_store.abox.mapping
+        native_target_ids = (
+            [native_mapping.class_to_idx[target] for target in target_terms]
+            if target_terms is not None and all(target in native_mapping.class_to_idx for target in target_terms)
+            else list(native_sufficient_rule_index.antecedents_by_consequent)
+        )
+        native_closure_t0 = perf_counter()
+        native_dependency_closure = compute_native_sufficient_rule_dependency_closure(
+            native_sufficient_rule_specs,
+            native_target_ids,
+            rule_index=native_sufficient_rule_index,
+        )
+        timings.dependency_closure_elapsed_ms = (perf_counter() - native_closure_t0) * 1000.0
+        positive_root.children[0].add_child(
+            ProfileNode(
+                name="dependency_closure_native",
+                label="native dependency closure",
+                elapsed_ms_inclusive=timings.dependency_closure_elapsed_ms,
+                meta={"category": "tbox_cacheable"},
+            )
+        )
+        native_helper_terms = {
+            helper_id: helper_term
+            for helper_term, helper_id in native_sufficient_rule_specs.synthetic_helper_class_ids.items()
+        }
+
+        def _native_closure_term(class_id: int) -> URIRef | None:
+            if 0 <= class_id < len(native_mapping.class_terms):
+                term = native_mapping.class_terms[class_id]
+                return term if isinstance(term, URIRef) else None
+            return native_helper_terms.get(class_id)
+
+        native_closure_terms = [
+            _native_closure_term(class_id)
+            for class_id in native_dependency_closure.inferable_class_ids
+        ]
+        unsupported_consequents = {
+            marker.consequent_class_id
+            for marker in native_sufficient_rule_specs.unsupported_axioms
+            if marker.consequent_class_id is not None
+        }
+        native_shared_closure_active = (
+            all(term is not None for term in native_closure_terms)
+            and not (set(native_dependency_closure.inferable_class_ids) & unsupported_consequents)
+        )
+        if native_shared_closure_active:
+            target_closure_terms = [term for term in native_closure_terms if term is not None]
+            closure = TargetDependencyClosure(
+                target_classes=sorted(target_terms or target_closure_terms, key=str),
+                referenced_named_classes=sorted(
+                    (
+                        term
+                        for term in (
+                            _native_closure_term(class_id)
+                            for class_id in native_dependency_closure.referenced_class_ids
+                        )
+                        if term is not None
+                    ),
+                    key=str,
+                ),
+                inferable_named_classes=sorted(target_closure_terms, key=str),
+                referenced_properties=sorted(
+                    (
+                        native_mapping.prop_terms[prop_id]
+                        for prop_id in native_dependency_closure.referenced_property_ids
+                    ),
+                    key=str,
+                ),
+            )
+            target_classes_to_materialize = [
+                class_term
+                for class_term in closure.inferable_named_classes
+                if native_sufficient_rule_index.antecedents_by_consequent.get(
+                    native_mapping.class_to_idx.get(class_term, native_sufficient_rule_specs.synthetic_helper_class_ids.get(class_term, -1))
+                )
+            ]
     if use_native_gpu_el_loop or fastkg_native_loop_candidate:
         current_data_graph = data_graph
     else:
@@ -12590,7 +12866,12 @@ def materialize_positive_sufficient_class_inferences(
             materialize_haskey_equality=loop_materialize_haskey_equality,
             materialize_atomic_domain_range=loop_materialize_atomic_domain_range,
             materialize_horn_safe_domain_range=loop_materialize_horn_safe_domain_range,
-            import_schema_individuals=False,
+            # Schema files can contain ordinary named-individual assertions
+            # (including owl:sameAs components) that are semantically part of
+            # the combined ABox.  Import their native, seed-scoped closure so
+            # the fastkg route matches RDFLib's combined-graph equality view
+            # without admitting TBox expression syntax.
+            import_schema_individuals=True,
             # Production GPU-DL eagerly propagates HasKey components but
             # delays singleton nominal activation to the positive loop.  Its
             # compatibility contract exposes propagated facts, not generated
@@ -12935,15 +13216,41 @@ def materialize_positive_sufficient_class_inferences(
                 for class_term in target_classes_to_materialize:
                     dag = compiled_dags.get(class_term)
                     if dag is None:
-                        dag = compile_sufficient_condition_dag(
-                            schema_graph,
-                            dataset.mapping,
-                            class_term,
-                            rule_set=base_rule_set,
-                            antecedents_by_consequent=antecedents_by_consequent,
-                            compile_context=sufficient_compile_context,
-                            allow_extended_cardinality=allow_extended_cardinality,
+                        use_native_direct_dag = (
+                            native_sufficient_rule_specs is not None
+                            and dataset.native_schema_store is native_sufficient_store
+                            and _native_sufficient_target_is_supported(
+                                native_sufficient_rule_specs,
+                                dataset.mapping,
+                                class_term,
+                            )
                         )
+                        if use_native_direct_dag:
+                            try:
+                                dag = compile_native_sufficient_class_to_dag(
+                                    native_sufficient_store,
+                                    dataset.mapping,
+                                    class_term,
+                                    schema_file_ids=native_sufficient_schema_file_ids,
+                                    rule_specs=native_sufficient_rule_specs,
+                                    schema_maps=native_sufficient_schema_maps,
+                                    allow_extended_cardinality=allow_extended_cardinality,
+                                )
+                            except ValueError:
+                                # Keep the reader compiler as a narrow
+                                # migration fallback for a target whose
+                                # concrete mapping lacks a synthetic helper.
+                                use_native_direct_dag = False
+                        if not use_native_direct_dag:
+                            dag = compile_sufficient_condition_dag(
+                                schema_graph,
+                                dataset.mapping,
+                                class_term,
+                                rule_set=base_rule_set,
+                                antecedents_by_consequent=antecedents_by_consequent,
+                                compile_context=sufficient_compile_context,
+                                allow_extended_cardinality=allow_extended_cardinality,
+                            )
                         compiled_dags[class_term] = dag
                     if not can_use_super_dag:
                         reasoner.add_concept(str(class_term), dag)

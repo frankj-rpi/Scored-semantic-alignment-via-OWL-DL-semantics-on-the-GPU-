@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
+import hashlib
 from typing import Iterable, Iterator, Protocol
 
 import numpy as np
 from rdflib import Literal, URIRef
-from rdflib.namespace import OWL, RDF, RDFS
+from rdflib.namespace import OWL, RDF, RDFS, XSD
 
 from .native_rdf_store import NativeRDFStore
 
@@ -78,11 +79,25 @@ class NativeSchemaReader:
 
     def triples(self, pattern):
         subject, predicate, obj = pattern
-        for row in self._triples:
-            if ((subject is None or row[0] == subject)
-                    and (predicate is None or row[1] == predicate)
-                    and (obj is None or row[2] == obj)):
-                yield row
+        # Keep common graph-walks local to the selected native view.  The
+        # compatibility surface intentionally deals in RDF terms, but it must
+        # not turn every `(s, p, ?o)` query into a scan of the whole view.
+        if subject is not None:
+            for candidate_predicate, candidate_object in self._by_subject.get(subject, ()):
+                if ((predicate is None or candidate_predicate == predicate)
+                        and (obj is None or candidate_object == obj)):
+                    yield subject, candidate_predicate, candidate_object
+            return
+        if predicate is not None:
+            for candidate_subject, candidate_object in self._by_predicate.get(predicate, ()):
+                if obj is None or candidate_object == obj:
+                    yield candidate_subject, predicate, candidate_object
+            return
+        if obj is not None:
+            for candidate_subject, candidate_predicate in self._by_object.get(obj, ()):
+                yield candidate_subject, candidate_predicate, obj
+            return
+        yield from self._triples
 
     def objects(self, subject=None, predicate=None):
         for _subject, _predicate, obj in self.triples((subject, predicate, None)):
@@ -120,6 +135,120 @@ class NativeSchemaReader:
         yield from self.list_members(list_head)
 
 
+class NativeRDFReader:
+    """Read-only RDF graph protocol over one native file-provenance view.
+
+    Unlike :class:`NativeSchemaReader`, this reader exposes every parsed RDF
+    assertion in the selected files, including ordinary schema-side ABox
+    assertions.  It is intentionally *not* an ``rdflib.Graph``: fastkg's
+    shared GPU-DL path must not rebuild two compatibility stores merely to
+    satisfy read-only graph walks.
+    """
+
+    def __init__(self, store: NativeRDFStore, *, file_ids: Iterable[int] | None = None):
+        mapping = store.abox.mapping
+        view = store.assertion_overlay(file_ids=file_ids, abox_only=False)
+        triples: set[tuple] = set()
+        type_src = store.abox.type_src[view.type_mask]
+        type_cls = store.abox.type_cls[view.type_mask]
+        edge_src = store.abox.edge_src[view.edge_mask]
+        edge_prop = store.abox.edge_prop[view.edge_mask]
+        edge_dst = store.abox.edge_dst[view.edge_mask]
+        for node, cls in zip(type_src, type_cls):
+            triples.add((mapping.node_terms[int(node)], RDF.type, mapping.class_terms[int(cls)]))
+        for src, prop, dst in zip(edge_src, edge_prop, edge_dst):
+            triples.add((
+                mapping.node_terms[int(src)],
+                mapping.prop_terms[int(prop)],
+                mapping.node_terms[int(dst)],
+            ))
+        self._install_triples(triples)
+
+    @classmethod
+    def combine(cls, readers: Iterable["NativeRDFReader"]) -> "NativeRDFReader":
+        """Union native read-only views without constructing an RDFLib store."""
+        result = cls.__new__(cls)
+        result._install_triples({triple for reader in readers for triple in reader})
+        return result
+
+    def _install_triples(self, triples: Iterable[tuple]) -> None:
+        self._triples = tuple(sorted(set(triples), key=lambda row: tuple(str(term) for term in row)))
+        self._by_subject: dict[object, list[tuple[object, object]]] = {}
+        self._by_predicate: dict[object, list[tuple[object, object]]] = {}
+        self._by_object: dict[object, list[tuple[object, object]]] = {}
+        self._list_first: dict[object, object] = {}
+        self._list_rest: dict[object, object] = {}
+        for subject, predicate, obj in self._triples:
+            self._by_subject.setdefault(subject, []).append((predicate, obj))
+            self._by_predicate.setdefault(predicate, []).append((subject, obj))
+            self._by_object.setdefault(obj, []).append((subject, predicate))
+            if predicate == RDF.first:
+                self._list_first[subject] = obj
+            elif predicate == RDF.rest:
+                self._list_rest[subject] = obj
+
+    def __iter__(self):
+        return iter(self._triples)
+
+    def __len__(self) -> int:
+        return len(self._triples)
+
+    def triples(self, pattern):
+        subject, predicate, obj = pattern
+        # These indexes keep compatibility graph-walks proportional to their
+        # selected native bucket rather than all parsed assertions.
+        if subject is not None:
+            for candidate_predicate, candidate_object in self._by_subject.get(subject, ()):
+                if ((predicate is None or candidate_predicate == predicate)
+                        and (obj is None or candidate_object == obj)):
+                    yield subject, candidate_predicate, candidate_object
+            return
+        if predicate is not None:
+            for candidate_subject, candidate_object in self._by_predicate.get(predicate, ()):
+                if obj is None or candidate_object == obj:
+                    yield candidate_subject, predicate, candidate_object
+            return
+        if obj is not None:
+            for candidate_subject, candidate_predicate in self._by_object.get(obj, ()):
+                yield candidate_subject, candidate_predicate, obj
+            return
+        yield from self._triples
+
+    def objects(self, subject=None, predicate=None):
+        for _subject, _predicate, obj in self.triples((subject, predicate, None)):
+            yield obj
+
+    def subjects(self, predicate=None, object=None):
+        for subject, _predicate, _object in self.triples((None, predicate, object)):
+            yield subject
+
+    def value(self, subject=None, predicate=None, object=None, default=None, any=True):
+        for row in self.triples((subject, predicate, object)):
+            if subject is None:
+                return row[0]
+            if predicate is None:
+                return row[1]
+            return row[2]
+        return default
+
+    def list_members(self, head) -> tuple:
+        values: list[object] = []
+        seen: set[object] = set()
+        current = head
+        while current != RDF.nil and current not in seen:
+            seen.add(current)
+            member = self._list_first.get(current)
+            successor = self._list_rest.get(current)
+            if member is None or successor is None:
+                return ()
+            values.append(member)
+            current = successor
+        return tuple(values) if current == RDF.nil else ()
+
+    def items(self, list_head):
+        yield from self.list_members(list_head)
+
+
 def native_schema_reader(
     store: NativeRDFStore,
     *,
@@ -140,6 +269,89 @@ class NativeNegativeBlockerSpec:
     exact_property_requirements: tuple[tuple[int, int], ...]
     unsupported: bool = False
     disjunctive: bool = False
+
+
+@dataclass(frozen=True)
+class NativeSufficientConditionSpec:
+    """A normalized positive condition expressed solely in parser-global IDs.
+
+    ``kind`` deliberately uses the stable string values of the reference
+    compiler's ``SufficientConditionKind`` enum.  Keeping this module free of
+    an ``ontology_parse`` import prevents a circular dependency while giving
+    the parity harness one structural vocabulary to compare.
+    """
+
+    kind: str
+    class_id: int | None = None
+    node_id: int | None = None
+    datatype_id: int | None = None
+    numeric_min: float | None = None
+    numeric_max: float | None = None
+    min_inclusive: bool = True
+    max_inclusive: bool = True
+    prop_id: int | None = None
+    prop_direction: str = "forward"
+    cardinality_target: int | None = None
+    children: tuple["NativeSufficientConditionSpec", ...] = ()
+
+
+@dataclass(frozen=True)
+class NativeSufficientRuleSpec:
+    """One normalized sufficient rule over global class/node/property IDs."""
+
+    consequent_class_id: int
+    antecedent: NativeSufficientConditionSpec
+    source_kind: str
+    source_node_id: int | None
+    source_structural_key: str | None = None
+    tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class NativeUnsupportedSufficientAxiomSpec:
+    """A reference-unsupported positive axiom retained for completeness gates."""
+
+    source_kind: str
+    source_node_id: int
+    consequent_class_id: int | None
+    expression_node_id: int
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NativeSufficientRuleSpecSet:
+    """ID-native sufficient-rule compilation result.
+
+    Synthetic helper IDs occupy a deterministic virtual extension immediately
+    after the store's class vocabulary.  The caller that lowers a KGraph can
+    materialize those terms into its vocabulary using the existing extension
+    path; until then, the IDs remain an unambiguous structural planning key.
+    """
+
+    rules: tuple[NativeSufficientRuleSpec, ...]
+    skipped_axiom_node_ids: tuple[int, ...]
+    synthetic_helper_terms: tuple[URIRef, ...]
+    synthetic_helper_class_ids: dict[URIRef, int]
+    unsupported_axioms: tuple[NativeUnsupportedSufficientAxiomSpec, ...]
+
+
+@dataclass(frozen=True)
+class NativeSufficientRuleIndex:
+    """Integer-only indexes derived from a sufficient-rule specification set."""
+
+    antecedents_by_consequent: dict[int, tuple[NativeSufficientConditionSpec, ...]]
+    dependencies_by_consequent: dict[int, tuple[int, ...]]
+    properties_by_consequent: dict[int, tuple[int, ...]]
+
+
+@dataclass(frozen=True)
+class NativeSufficientDependencyClosure:
+    """Target dependency closure expressed entirely in class/property IDs."""
+
+    target_class_ids: tuple[int, ...]
+    referenced_class_ids: tuple[int, ...]
+    inferable_class_ids: tuple[int, ...]
+    referenced_property_ids: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -169,6 +381,73 @@ class NativeSchemaMaps:
     negative_union_bridges: tuple[tuple[int, int], ...]
     negative_union_reverse_bridges: tuple[tuple[tuple[int, ...], int], ...]
     negative_blocker_specs: dict[int, NativeNegativeBlockerSpec]
+
+
+def _native_condition_class_ids(condition: NativeSufficientConditionSpec) -> set[int]:
+    """Collect atomic class references without decoding any RDF terms."""
+    result = {condition.class_id} if condition.kind == "atomic_class" and condition.class_id is not None else set()
+    for child in condition.children:
+        result.update(_native_condition_class_ids(child))
+    return result
+
+
+def _native_condition_property_ids(condition: NativeSufficientConditionSpec) -> set[int]:
+    """Collect role references without decoding any RDF terms."""
+    result = {condition.prop_id} if condition.prop_id is not None else set()
+    for child in condition.children:
+        result.update(_native_condition_property_ids(child))
+    return result
+
+
+def index_native_sufficient_rule_specs(
+    rule_specs: NativeSufficientRuleSpecSet,
+) -> NativeSufficientRuleIndex:
+    """Index native sufficient rules and their ID-native dependencies once."""
+    antecedents: dict[int, list[NativeSufficientConditionSpec]] = {}
+    dependencies: dict[int, set[int]] = {}
+    properties: dict[int, set[int]] = {}
+    for rule in rule_specs.rules:
+        consequent = rule.consequent_class_id
+        antecedents.setdefault(consequent, []).append(rule.antecedent)
+        dependencies.setdefault(consequent, set()).update(_native_condition_class_ids(rule.antecedent))
+        properties.setdefault(consequent, set()).update(_native_condition_property_ids(rule.antecedent))
+    return NativeSufficientRuleIndex(
+        antecedents_by_consequent={key: tuple(value) for key, value in antecedents.items()},
+        dependencies_by_consequent={key: tuple(sorted(value)) for key, value in dependencies.items()},
+        properties_by_consequent={key: tuple(sorted(value)) for key, value in properties.items()},
+    )
+
+
+def compute_native_sufficient_rule_dependency_closure(
+    rule_specs: NativeSufficientRuleSpecSet,
+    target_class_ids: Iterable[int],
+    *,
+    rule_index: NativeSufficientRuleIndex | None = None,
+) -> NativeSufficientDependencyClosure:
+    """Compute sufficient-rule target closure solely over parser/global IDs."""
+    rule_index = rule_index or index_native_sufficient_rule_specs(rule_specs)
+    targets = tuple(sorted(set(int(value) for value in target_class_ids)))
+    closure: set[int] = set()
+    referenced_classes: set[int] = set()
+    referenced_properties: set[int] = set()
+    stack = list(targets)
+    while stack:
+        class_id = stack.pop()
+        if class_id in closure:
+            continue
+        closure.add(class_id)
+        referenced_classes.add(class_id)
+        for dependency in rule_index.dependencies_by_consequent.get(class_id, ()):
+            referenced_classes.add(dependency)
+            if dependency not in closure and dependency in rule_index.antecedents_by_consequent:
+                stack.append(dependency)
+        referenced_properties.update(rule_index.properties_by_consequent.get(class_id, ()))
+    return NativeSufficientDependencyClosure(
+        target_class_ids=targets,
+        referenced_class_ids=tuple(sorted(referenced_classes)),
+        inferable_class_ids=tuple(sorted(closure)),
+        referenced_property_ids=tuple(sorted(referenced_properties)),
+    )
 
 
 def _transitive_supers(direct: dict[int, set[int]]) -> dict[int, tuple[int, ...]]:
@@ -584,3 +863,639 @@ def get_native_schema_maps(
         cached = build_native_schema_maps(store, schema_file_ids=key)
         store.schema_maps_cache[key] = cached
     return cached
+
+
+def compile_native_sufficient_rule_specs(
+    store: NativeRDFStore,
+    *,
+    schema_file_ids: Iterable[int] | None = None,
+) -> NativeSufficientRuleSpecSet:
+    """Compile supported positive schema rules directly from native IDs.
+
+    This is intentionally a *parallel* compiler during migration.  It never
+    instantiates ``NativeSchemaReader`` or an RDFLib graph: list traversal,
+    expression recursion, and rule deduplication all operate on the parser's
+    global COO IDs.  The existing reader-based compiler remains the production
+    source until ``assert_native_sufficient_rule_spec_parity`` is enabled for
+    the supported corpus.
+    """
+    mapping = store.abox.mapping
+    edges = store.native_schema_view().edge_rows(schema_file_ids)
+    types = store.native_schema_view().type_rows(schema_file_ids)
+
+    def prop_id(term) -> int | None:
+        return mapping.prop_to_idx.get(term)
+
+    def class_id(node_id: int) -> int | None:
+        return mapping.class_to_idx.get(mapping.node_terms[int(node_id)])
+
+    def named_class_id(node_id: int) -> int | None:
+        value = class_id(node_id)
+        if value is None or not isinstance(mapping.class_terms[value], URIRef):
+            return None
+        return None if mapping.class_terms[value] in mapping.datatype_to_idx else value
+
+    first_id, rest_id = prop_id(RDF.first), prop_id(RDF.rest)
+    nil_id = mapping.node_to_idx.get(RDF.nil)
+    outgoing: dict[int, list[tuple[int, int]]] = {}
+    incoming: dict[tuple[int, int], list[int]] = {}
+    list_first: dict[int, int] = {}
+    list_rest: dict[int, int] = {}
+    for raw_src, raw_prop, raw_dst in edges:
+        src, prop, dst = int(raw_src), int(raw_prop), int(raw_dst)
+        outgoing.setdefault(src, []).append((prop, dst))
+        incoming.setdefault((prop, dst), []).append(src)
+        if prop == first_id:
+            list_first[src] = dst
+        elif prop == rest_id:
+            list_rest[src] = dst
+
+    def values(node_id: int, predicate_id: int | None) -> tuple[int, ...]:
+        if predicate_id is None:
+            return ()
+        return tuple(dst for prop, dst in outgoing.get(node_id, ()) if prop == predicate_id)
+
+    def rdf_list(head: int) -> tuple[int, ...]:
+        members: list[int] = []
+        seen: set[int] = set()
+        current = head
+        while current != nil_id and current not in seen:
+            seen.add(current)
+            member, successor = list_first.get(current), list_rest.get(current)
+            if member is None or successor is None:
+                return ()
+            members.append(member)
+            current = successor
+        return tuple(members) if current == nil_id else ()
+
+    subclass_id = prop_id(RDFS.subClassOf)
+    equivalent_id = prop_id(OWL.equivalentClass)
+    one_of_id = prop_id(OWL.oneOf)
+    union_id = prop_id(OWL.unionOf)
+    intersection_id = prop_id(OWL.intersectionOf)
+    complement_id = prop_id(OWL.complementOf)
+    restriction_id = mapping.class_to_idx.get(OWL.Restriction)
+    on_property_id = prop_id(OWL.onProperty)
+    inverse_id = prop_id(OWL.inverseOf)
+    some_values_id = prop_id(OWL.someValuesFrom)
+    has_value_id = prop_id(OWL.hasValue)
+    has_self_id = prop_id(OWL.hasSelf)
+    min_cardinality_id = prop_id(OWL.minCardinality)
+    min_qualified_id = prop_id(OWL.minQualifiedCardinality)
+    max_cardinality_id = prop_id(OWL.maxCardinality)
+    max_qualified_id = prop_id(OWL.maxQualifiedCardinality)
+    cardinality_id = prop_id(OWL.cardinality)
+    qualified_cardinality_id = prop_id(OWL.qualifiedCardinality)
+    all_values_id = prop_id(OWL.allValuesFrom)
+    on_class_id = prop_id(OWL.onClass)
+    on_datatype_id = prop_id(OWL.onDatatype)
+    with_restrictions_id = prop_id(OWL.withRestrictions)
+    min_inclusive_id, min_exclusive_id = prop_id(XSD.minInclusive), prop_id(XSD.minExclusive)
+    max_inclusive_id, max_exclusive_id = prop_id(XSD.maxInclusive), prop_id(XSD.maxExclusive)
+    domain_id, range_id = prop_id(RDFS.domain), prop_id(RDFS.range)
+
+    typed_by_node: dict[int, set[int]] = {}
+    for node, cls in types:
+        typed_by_node.setdefault(int(node), set()).add(int(cls))
+
+    def literal_int(node_id: int) -> int | None:
+        term = mapping.node_terms[node_id]
+        if not isinstance(term, Literal):
+            return None
+        try:
+            value = int(term.toPython())
+        except (TypeError, ValueError):
+            return None
+        return value if value >= 0 else None
+
+    def literal_bool(node_id: int) -> bool | None:
+        term = mapping.node_terms[node_id]
+        if not isinstance(term, Literal):
+            return None
+        value = str(term.toPython()).strip().lower()
+        return True if value in {"true", "1"} else False if value in {"false", "0"} else None
+
+    def literal_float(node_id: int) -> float | None:
+        term = mapping.node_terms[node_id]
+        if not isinstance(term, Literal):
+            return None
+        try:
+            return float(term.toPython())
+        except (TypeError, ValueError):
+            return None
+
+    def datatype_condition(expr: int) -> NativeSufficientConditionSpec | None:
+        datatype_nodes = values(expr, on_datatype_id)
+        if len(datatype_nodes) != 1:
+            return None
+        datatype_id = mapping.datatype_to_idx.get(mapping.node_terms[datatype_nodes[0]])
+        if datatype_id is None:
+            return None
+        numeric_min = numeric_max = None
+        min_inclusive = max_inclusive = True
+        heads = values(expr, with_restrictions_id)
+        if len(heads) > 1:
+            return None
+        if heads:
+            for restriction in rdf_list(heads[0]):
+                for predicate, inclusive, is_min in (
+                    (min_inclusive_id, True, True), (min_exclusive_id, False, True),
+                    (max_inclusive_id, True, False), (max_exclusive_id, False, False),
+                ):
+                    entries = values(restriction, predicate)
+                    if len(entries) > 1:
+                        return None
+                    if entries:
+                        value = literal_float(entries[0])
+                        if value is None:
+                            return None
+                        if is_min:
+                            numeric_min, min_inclusive = value, inclusive
+                        else:
+                            numeric_max, max_inclusive = value, inclusive
+        return NativeSufficientConditionSpec(
+            kind="datatype_constraint", datatype_id=datatype_id,
+            numeric_min=numeric_min, numeric_max=numeric_max,
+            min_inclusive=min_inclusive, max_inclusive=max_inclusive,
+        )
+
+    def property_expression(node_id: int) -> tuple[int, str] | None:
+        direct = mapping.prop_to_idx.get(mapping.node_terms[node_id])
+        if direct is not None:
+            return direct, "forward"
+        inverse_targets = values(node_id, inverse_id)
+        if len(inverse_targets) != 1:
+            return None
+        inverse_prop = mapping.prop_to_idx.get(mapping.node_terms[inverse_targets[0]])
+        return (inverse_prop, "backward") if inverse_prop is not None else None
+
+    def flatten(kind: str, children: tuple[NativeSufficientConditionSpec, ...]) -> tuple[NativeSufficientConditionSpec, ...]:
+        result: list[NativeSufficientConditionSpec] = []
+        for child in children:
+            result.extend(child.children if child.kind == kind else (child,))
+        return tuple(result)
+
+    def normalize(expr: int, visiting: set[int] | None = None) -> tuple[NativeSufficientConditionSpec, ...] | None:
+        visiting = set() if visiting is None else visiting
+        if expr in visiting:
+            return None
+        term = mapping.node_terms[expr]
+        if isinstance(term, URIRef):
+            datatype = mapping.datatype_to_idx.get(term)
+            if datatype is not None:
+                return (NativeSufficientConditionSpec(kind="datatype_constraint", datatype_id=datatype),)
+            cls = named_class_id(expr)
+            return (NativeSufficientConditionSpec(kind="atomic_class", class_id=cls),) if cls is not None else None
+        if isinstance(term, Literal):
+            return (NativeSufficientConditionSpec(kind="nominal", node_id=expr),)
+        visiting.add(expr)
+        datatype = datatype_condition(expr)
+        if datatype is not None:
+            return (datatype,)
+        one_of_heads = values(expr, one_of_id)
+        if len(one_of_heads) == 1:
+            members = rdf_list(one_of_heads[0])
+            return tuple(NativeSufficientConditionSpec(kind="nominal", node_id=member) for member in members) or None
+        for predicate, kind in ((union_id, "union"), (intersection_id, "intersection")):
+            heads = values(expr, predicate)
+            if len(heads) == 1:
+                members = rdf_list(heads[0])
+                children: list[NativeSufficientConditionSpec] = []
+                for member in members:
+                    normalized = normalize(member, visiting)
+                    if normalized is None or len(normalized) != 1:
+                        return None
+                    children.append(normalized[0])
+                flattened = flatten(kind, tuple(children))
+                if not flattened:
+                    return (NativeSufficientConditionSpec(kind="top"),)
+                return flattened if len(flattened) == 1 else (NativeSufficientConditionSpec(kind=kind, children=flattened),)
+        if values(expr, complement_id) or restriction_id not in typed_by_node.get(expr, set()):
+            return None
+        property_nodes = values(expr, on_property_id)
+        prop = property_expression(property_nodes[0]) if len(property_nodes) == 1 else None
+        if prop is None:
+            return None
+        prop_id_value, direction = prop
+        fillers = values(expr, some_values_id)
+        if len(fillers) == 1:
+            child = normalize(fillers[0], visiting)
+            return (NativeSufficientConditionSpec(kind="exists", prop_id=prop_id_value, prop_direction=direction, children=child),) if child and len(child) == 1 else None
+        values_to_match = values(expr, has_value_id)
+        if len(values_to_match) == 1:
+            return (NativeSufficientConditionSpec(kind="exists", prop_id=prop_id_value, prop_direction=direction, children=(NativeSufficientConditionSpec(kind="nominal", node_id=values_to_match[0]),)),)
+        self_values = values(expr, has_self_id)
+        if len(self_values) == 1 and literal_bool(self_values[0]) is True:
+            return (NativeSufficientConditionSpec(kind="has_self", prop_id=prop_id_value, prop_direction=direction),)
+        cardinality_values = values(expr, min_qualified_id) or values(expr, min_cardinality_id)
+        if len(cardinality_values) == 1:
+            cardinality = literal_int(cardinality_values[0])
+            if cardinality is None:
+                return None
+            fillers = values(expr, on_class_id)
+            child = (NativeSufficientConditionSpec(kind="top"),) if not fillers else normalize(fillers[0], visiting)
+            return (NativeSufficientConditionSpec(kind="min_cardinality", prop_id=prop_id_value, prop_direction=direction, cardinality_target=cardinality, children=child),) if child and len(child) == 1 else None
+        return None
+
+    def unsupported_reasons(expr: int, seen: set[int] | None = None) -> tuple[str, ...]:
+        """Classify shapes the reference sufficient-rule compiler declines.
+
+        These markers are intentionally not executable rules.  They preserve
+        completeness information so a future compiler cannot accidentally
+        treat an unsupported expression as an empty/true antecedent.
+        """
+        seen = set() if seen is None else seen
+        if expr in seen:
+            return ()
+        seen.add(expr)
+        reasons: set[str] = set()
+        term = mapping.node_terms[expr]
+        if isinstance(term, URIRef) and term in mapping.datatype_to_idx:
+            reasons.add("datatype_consequent")
+        if values(expr, complement_id):
+            reasons.add("complement")
+        if values(expr, all_values_id):
+            reasons.add("all_values_from")
+        if values(expr, max_qualified_id) or values(expr, max_cardinality_id):
+            reasons.add("max_cardinality")
+        if values(expr, qualified_cardinality_id) or values(expr, cardinality_id):
+            reasons.add("exact_cardinality")
+        for predicate in (union_id, intersection_id):
+            for head in values(expr, predicate):
+                for member in rdf_list(head):
+                    reasons.update(unsupported_reasons(member, seen))
+        if restriction_id in typed_by_node.get(expr, set()) and not reasons:
+            reasons.add("unsupported_restriction")
+        return tuple(sorted(reasons))
+
+    def canonical(condition: NativeSufficientConditionSpec) -> tuple:
+        return (condition.kind, condition.class_id, condition.node_id, condition.datatype_id, condition.numeric_min, condition.numeric_max, condition.min_inclusive, condition.max_inclusive, condition.prop_id, condition.prop_direction, condition.cardinality_target, tuple(canonical(child) for child in condition.children))
+
+    helper_terms: set[URIRef] = set()
+    helper_bridges: list[tuple[int, URIRef, str, int]] = []
+
+    def render_expression(expr: int, seen: set[int] | None = None) -> str:
+        """Match the reference helper identity rendering without Graph walks."""
+        seen = set() if seen is None else seen
+        if expr in seen:
+            return mapping.node_terms[expr].n3()
+        term = mapping.node_terms[expr]
+        if not hasattr(term, "n3"):
+            return repr(term)
+        if not isinstance(term, URIRef) and not isinstance(term, Literal):
+            seen.add(expr)
+            for predicate, label in ((one_of_id, "oneOf"), (union_id, "union"), (intersection_id, "intersection")):
+                heads = values(expr, predicate)
+                if len(heads) == 1:
+                    return label + "(" + ", ".join(render_expression(member, seen) for member in rdf_list(heads[0])) + ")"
+        return term.n3()
+
+    def helper_for(expr: int) -> URIRef | None:
+        conditions = normalize(expr)
+        if conditions is None or len(conditions) != 1 or conditions[0].kind != "union":
+            return None
+        digest = hashlib.sha1(render_expression(expr).encode("utf-8")).hexdigest()
+        term = URIRef(f"urn:dag:anon-class:{digest}")
+        helper_terms.add(term)
+        return term
+
+    # Allocate virtual helper IDs from the complete structural union set before
+    # compiling rules.  A union helper may be a Horn-safe *consequent*, not
+    # only an antecedent bridge, so allocation cannot depend on traversal
+    # order.
+    for expression in outgoing:
+        if values(expression, union_id):
+            helper_for(expression)
+    ordered_helpers = tuple(sorted(helper_terms, key=str))
+    helper_ids = {term: len(mapping.class_terms) + offset for offset, term in enumerate(ordered_helpers)}
+
+    rules: dict[tuple, NativeSufficientRuleSpec] = {}
+    skipped: set[int] = set()
+    unsupported_axioms: set[NativeUnsupportedSufficientAxiomSpec] = set()
+
+    def mark_unsupported(source_kind: str, source: int, consequent: int | None, expression: int) -> None:
+        unsupported_axioms.add(NativeUnsupportedSufficientAxiomSpec(
+            source_kind=source_kind,
+            source_node_id=source,
+            consequent_class_id=consequent,
+            expression_node_id=expression,
+            reasons=unsupported_reasons(expression) or ("unsupported_expression",),
+        ))
+    def add(consequent: int, antecedent: NativeSufficientConditionSpec, source_kind: str, source: int | None, tags: tuple[str, ...]) -> None:
+        key = (consequent, canonical(antecedent), source_kind, tuple(sorted(set(tags))))
+        rules[key] = NativeSufficientRuleSpec(
+            consequent, antecedent, source_kind, source,
+            render_expression(source) if source is not None else None,
+            tuple(sorted(set(tags))),
+        )
+
+    named_nodes = {mapping.node_to_idx[term]: index for index, term in enumerate(mapping.class_terms) if isinstance(term, URIRef) and term in mapping.node_to_idx}
+    for consequent_node, consequent_id in named_nodes.items():
+        sources = [(src, "subClassOf") for src in incoming.get((subclass_id, consequent_node), ())]
+        sources += [(dst, "equivalentClass") for _prop, dst in outgoing.get(consequent_node, ()) if _prop == equivalent_id]
+        sources += [(src, "equivalentClass") for src in incoming.get((equivalent_id, consequent_node), ())]
+        for source, source_kind in sources:
+            if source == consequent_node:
+                continue
+            normalized = normalize(source)
+            if normalized is None:
+                skipped.add(source)
+                mark_unsupported(source_kind, source, consequent_id, source)
+                continue
+            for antecedent in normalized:
+                add(consequent_id, antecedent, source_kind, source, (antecedent.kind,))
+            helper = helper_for(source)
+            # The reference compiler emits this bridge for the direct
+            # subClassOf pass; equivalentClass bridges are emitted only by
+            # its Horn-safe consequent pass below.
+            if helper is not None and source_kind == "subClassOf":
+                helper_bridges.append((consequent_id, helper, source_kind, source))
+
+    def horn_consequents(expr: int) -> tuple[int, ...] | None:
+        direct = named_class_id(expr)
+        if direct is not None:
+            return (direct,)
+        helper = helper_for(expr)
+        if helper is not None:
+            return (helper_ids[helper],)
+        heads = values(expr, intersection_id)
+        if len(heads) != 1:
+            return None
+        result: list[int] = []
+        for member in rdf_list(heads[0]):
+            nested = horn_consequents(member)
+            if nested is None:
+                return None
+            result.extend(nested)
+        return tuple(dict.fromkeys(result)) or None
+
+    # Keep the reference compiler's Horn-safe consequent pass distinct from
+    # the direct named-consequent pass above.  The duplicate-looking rules are
+    # intentional: their source-kind tags drive dependency diagnostics.
+    for raw_left, raw_prop, raw_right in edges:
+        left, prop, right = int(raw_left), int(raw_prop), int(raw_right)
+        if prop == subclass_id:
+            normalized = normalize(left)
+            consequents = horn_consequents(right)
+            if normalized is None or consequents is None:
+                continue
+            for consequent in consequents:
+                for antecedent in normalized:
+                    add(consequent, antecedent, "subClassOfHornSafeConsequent", right, (antecedent.kind, "horn-safe-consequent"))
+        elif prop == equivalent_id:
+            for antecedent_expr, consequent_expr in ((left, right), (right, left)):
+                normalized = normalize(antecedent_expr)
+                consequents = horn_consequents(consequent_expr)
+                if normalized is None or consequents is None:
+                    continue
+                for consequent in consequents:
+                    for antecedent in normalized:
+                        add(consequent, antecedent, "equivalentClassHornSafeConsequent", consequent_expr, (antecedent.kind, "horn-safe-consequent"))
+                helper = helper_for(antecedent_expr)
+                if helper is not None:
+                    for consequent in consequents:
+                        helper_bridges.append((consequent, helper, "equivalentClassHornSafeConsequent", antecedent_expr))
+
+    # Domain/range rules are structural rules too, and must share the same
+    # positive-condition vocabulary as subclass/equivalence rules.
+    for src, prop, dst in edges:
+        prop_id_value = mapping.prop_to_idx.get(mapping.node_terms[int(src)])
+        if prop_id_value is None or int(prop) not in {domain_id, range_id}:
+            continue
+        consequents = horn_consequents(int(dst))
+        if consequents is None:
+            skipped.add(int(dst))
+            mark_unsupported("domain" if int(prop) == domain_id else "range", int(src), None, int(dst))
+            continue
+        direction = "forward" if int(prop) == domain_id else "backward"
+        for consequent in consequents:
+            add(consequent, NativeSufficientConditionSpec(kind="exists", prop_id=prop_id_value, prop_direction=direction, children=(NativeSufficientConditionSpec(kind="top"),)), "domain" if direction == "forward" else "range", int(src), ("domain" if direction == "forward" else "range", "exists"))
+
+    for consequent, helper, source_kind, source in helper_bridges:
+        add(
+            consequent,
+            NativeSufficientConditionSpec(kind="atomic_class", class_id=helper_ids[helper]),
+            source_kind + "HelperBridge",
+            source,
+            ("anonymous-helper-bridge", "atomic_class"),
+        )
+    return NativeSufficientRuleSpecSet(
+        rules=tuple(sorted(rules.values(), key=lambda rule: (rule.consequent_class_id, repr(canonical(rule.antecedent)), rule.source_kind))),
+        skipped_axiom_node_ids=tuple(sorted(skipped)),
+        synthetic_helper_terms=ordered_helpers,
+        synthetic_helper_class_ids=helper_ids,
+        unsupported_axioms=tuple(sorted(
+            unsupported_axioms,
+            key=lambda spec: (spec.source_kind, spec.consequent_class_id or -1, spec.expression_node_id),
+        )),
+    )
+
+
+def compile_native_sufficient_rule_specs_to_dag(
+    mapping,
+    rule_specs: NativeSufficientRuleSpecSet,
+    schema_maps: NativeSchemaMaps,
+    target_class_id: int,
+    *,
+    include_atomic_seed: bool = True,
+    intersection_agg=None,
+    cardinality_agg=None,
+    allow_extended_cardinality: bool = True,
+):
+    """Lower ID-native sufficient-rule specs directly into a ``ConstraintDAG``.
+
+    This is the direct counterpart to ``compile_sufficient_condition_dag``.
+    It uses no RDF terms while traversing rules or RBox closure.  Synthetic
+    helper IDs are intentionally rejected until the caller has extended the
+    concrete KGraph class vocabulary with the matching helper terms.
+    """
+    from .constraints import (
+        CardinalityAgg,
+        ConstraintDAG,
+        ConstraintNode,
+        ConstraintType,
+        IntersectionAgg,
+        TraversalDirection,
+    )
+
+    intersection_agg = intersection_agg or IntersectionAgg.MIN
+    cardinality_agg = cardinality_agg or CardinalityAgg.STRICT
+    helper_concrete_ids = {
+        virtual_id: mapping.class_to_idx[term]
+        for term, virtual_id in rule_specs.synthetic_helper_class_ids.items()
+        if term in mapping.class_to_idx
+    }
+    def concrete_class_id(class_id: int) -> int:
+        if class_id in rule_specs.synthetic_helper_class_ids.values():
+            if class_id not in helper_concrete_ids:
+                raise ValueError(
+                    "Synthetic helper class IDs require vocabulary extension before DAG lowering."
+                )
+            return helper_concrete_ids[class_id]
+        return class_id
+
+    antecedents = [
+        rule.antecedent
+        for rule in rule_specs.rules
+        if helper_concrete_ids.get(rule.consequent_class_id, rule.consequent_class_id) == target_class_id
+    ]
+    if include_atomic_seed:
+        antecedents.insert(0, NativeSufficientConditionSpec(
+            kind="atomic_class", class_id=target_class_id,
+        ))
+    if not antecedents:
+        raise ValueError(f"No native sufficient-rule antecedents found for class ID {target_class_id}.")
+
+    nodes: list[ConstraintNode] = []
+    memo: dict[NativeSufficientConditionSpec, int] = {}
+    restriction_memo: dict[tuple[str, int, str, int], int] = {}
+    subproperties_by_super: dict[int, tuple[int, ...]] = {}
+    for subproperty, supers in schema_maps.property_supers.items():
+        for superproperty in supers:
+            subproperties_by_super.setdefault(superproperty, tuple())
+            subproperties_by_super[superproperty] = tuple(sorted(
+                set(subproperties_by_super[superproperty]) | {subproperty}
+            ))
+    transitive = set(schema_maps.transitive_properties)
+
+    def new_node(**kwargs) -> int:
+        idx = len(nodes)
+        nodes.append(ConstraintNode(idx=idx, **kwargs))
+        return idx
+
+    def direction(value: str) -> TraversalDirection:
+        return TraversalDirection.BACKWARD if value == "backward" else TraversalDirection.FORWARD
+
+    def direct_exists(prop_id: int, prop_direction: TraversalDirection, child_idx: int) -> int:
+        return new_node(
+            ctype=(
+                ConstraintType.EXISTS_TRANSITIVE_RESTRICTION
+                if prop_id in transitive else ConstraintType.EXISTS_RESTRICTION
+            ),
+            prop_idx=prop_id,
+            prop_direction=prop_direction,
+            child_indices=[child_idx],
+        )
+
+    def compile_exists(prop_id: int, prop_direction: TraversalDirection, child_idx: int, stack=None) -> int:
+        key = ("exists", prop_id, prop_direction.value, child_idx)
+        if key in restriction_memo:
+            return restriction_memo[key]
+        active = set() if stack is None else set(stack)
+        cycle_key = (prop_id, prop_direction.value)
+        if cycle_key in active:
+            result = direct_exists(prop_id, prop_direction, child_idx)
+            restriction_memo[key] = result
+            return result
+        active.add(cycle_key)
+        branches = [direct_exists(prop_id, prop_direction, child_idx)]
+        for subproperty in subproperties_by_super.get(prop_id, ()):
+            branches.append(compile_exists(subproperty, prop_direction, child_idx, active))
+        for inverse in schema_maps.inverses.get(prop_id, ()):
+            inverted = (
+                TraversalDirection.BACKWARD
+                if prop_direction == TraversalDirection.FORWARD
+                else TraversalDirection.FORWARD
+            )
+            branches.append(compile_exists(inverse, inverted, child_idx, active))
+        for chain in schema_maps.property_chains.get(prop_id, ()):
+            ordered = chain if prop_direction == TraversalDirection.FORWARD else tuple(reversed(chain))
+            nested = child_idx
+            for chain_prop in reversed(ordered):
+                nested = compile_exists(chain_prop, prop_direction, nested, active)
+            branches.append(nested)
+        branches = list(dict.fromkeys(branches))
+        result = branches[0] if len(branches) == 1 else new_node(
+            ctype=ConstraintType.UNION, child_indices=branches,
+        )
+        restriction_memo[key] = result
+        return result
+
+    def compile_condition(condition: NativeSufficientConditionSpec) -> int:
+        cached = memo.get(condition)
+        if cached is not None:
+            return cached
+        prop_direction = direction(condition.prop_direction)
+        if condition.kind == "top":
+            result = new_node(ctype=ConstraintType.CONST)
+        elif condition.kind == "atomic_class":
+            if condition.class_id is None:
+                raise ValueError("Atomic sufficient condition is missing its class ID.")
+            class_id = concrete_class_id(condition.class_id)
+            if class_id >= len(mapping.class_terms):
+                raise ValueError("Class ID is absent from the concrete DAG vocabulary.")
+            result = new_node(ctype=ConstraintType.ATOMIC_CLASS, class_idx=class_id)
+        elif condition.kind == "nominal":
+            if condition.node_id is None:
+                raise ValueError("Nominal sufficient condition is missing its node ID.")
+            term = mapping.node_terms[condition.node_id]
+            canonical = mapping.sameas_canonical_map.get(term, term)
+            result = new_node(ctype=ConstraintType.NOMINAL, node_idx=mapping.node_to_idx[canonical])
+        elif condition.kind == "datatype_constraint":
+            result = new_node(
+                ctype=ConstraintType.DATATYPE_CONSTRAINT,
+                datatype_idx=condition.datatype_id,
+                numeric_min=condition.numeric_min,
+                numeric_max=condition.numeric_max,
+                min_inclusive=condition.min_inclusive,
+                max_inclusive=condition.max_inclusive,
+            )
+        elif condition.kind == "has_self":
+            if condition.prop_id is None:
+                raise ValueError("hasSelf sufficient condition is missing its property ID.")
+            result = new_node(
+                ctype=ConstraintType.HAS_SELF_RESTRICTION,
+                prop_idx=condition.prop_id,
+                prop_direction=prop_direction,
+            )
+        elif condition.kind == "exists":
+            if condition.prop_id is None or len(condition.children) != 1:
+                raise ValueError("EXISTS sufficient condition must have one child and a property ID.")
+            result = compile_exists(condition.prop_id, prop_direction, compile_condition(condition.children[0]))
+        elif condition.kind in {"union", "intersection"}:
+            children = [compile_condition(child) for child in condition.children]
+            result = new_node(
+                ctype=ConstraintType.UNION if condition.kind == "union" else ConstraintType.INTERSECTION,
+                child_indices=children,
+                intersection_agg=intersection_agg if condition.kind == "intersection" else None,
+            )
+        elif condition.kind == "min_cardinality":
+            if condition.prop_id is None or condition.cardinality_target is None or len(condition.children) != 1:
+                raise ValueError("MIN_CARDINALITY sufficient condition is incomplete.")
+            child_idx = compile_condition(condition.children[0])
+            if condition.cardinality_target <= 1:
+                result = compile_exists(condition.prop_id, prop_direction, child_idx)
+            elif not allow_extended_cardinality:
+                raise ValueError("Extended cardinality is disabled for the native sufficient-rule compiler.")
+            else:
+                result = new_node(
+                    ctype=ConstraintType.MIN_CARDINALITY_RESTRICTION,
+                    prop_idx=condition.prop_id,
+                    prop_direction=prop_direction,
+                    cardinality_target=condition.cardinality_target,
+                    cardinality_agg=cardinality_agg,
+                    child_indices=[child_idx],
+                )
+        else:
+            raise ValueError(f"Unsupported native sufficient condition kind: {condition.kind}")
+        memo[condition] = result
+        return result
+
+    roots = list(dict.fromkeys(compile_condition(condition) for condition in antecedents))
+    root_idx = roots[0] if len(roots) == 1 else new_node(
+        ctype=ConstraintType.UNION, child_indices=roots,
+    )
+    pending = {index: set(node.child_indices or ()) for index, node in enumerate(nodes)}
+    layers: list[list[int]] = []
+    while pending:
+        ready = sorted(index for index, dependencies in pending.items() if not dependencies)
+        if not ready:
+            raise ValueError("Native sufficient-rule DAG contains a dependency cycle.")
+        layers.append(ready)
+        ready_set = set(ready)
+        pending = {
+            index: dependencies - ready_set
+            for index, dependencies in pending.items()
+            if index not in ready_set
+        }
+    return ConstraintDAG(nodes=nodes, root_idx=root_idx, layers=layers)

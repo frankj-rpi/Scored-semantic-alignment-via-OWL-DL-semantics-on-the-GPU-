@@ -117,6 +117,7 @@ class NativeAssertionOverlay:
         schema_file_ids: Iterable[int],
         *,
         seed_node_ids: Iterable[int] = (),
+        include_all_schema_individuals: bool = False,
     ) -> int:
         """Import referenced schema individuals using only the shared IDs.
 
@@ -176,6 +177,13 @@ class NativeAssertionOverlay:
         # schema provenance after fastkg deduplicates it.  The RDF data view
         # still establishes that its individual is a seed.
         data_nodes.update(map(int, seed_node_ids))
+        if include_all_schema_individuals:
+            # A schema/data split is only file provenance: OWL permits
+            # ordinary individual assertions in ontology files.  Callers
+            # evaluating the complete logical ABox must therefore seed every
+            # declared schema individual, while preserving the same native
+            # assertion/TBox filter used by the selective mode.
+            data_nodes.update(schema_individuals)
         pending = sorted(data_nodes & schema_individuals)
         selected: set[int] = set()
         type_additions: list[tuple[int, int]] = []

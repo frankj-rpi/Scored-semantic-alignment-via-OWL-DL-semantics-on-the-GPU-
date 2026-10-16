@@ -1,0 +1,14 @@
+@prefix ex: <http://example.org/datatype-facet#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Adult a owl:Class ;
+    owl:equivalentClass [
+        a owl:Restriction ;
+        owl:onProperty ex:age ;
+        owl:someValuesFrom [
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 18 ] )
+        ]
+    ] .
+ex:age a owl:DatatypeProperty .

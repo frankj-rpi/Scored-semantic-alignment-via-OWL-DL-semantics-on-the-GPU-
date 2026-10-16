@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/datatype-facet#> .
+
+ex:alice ex:age 21 .
+ex:bob ex:age 17 .

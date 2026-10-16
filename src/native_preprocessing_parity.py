@@ -7,6 +7,7 @@ store retains its own compact, implementation-specific vocabulary.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -695,6 +696,260 @@ def assert_native_class_expression_dag_parity(schema_paths, data_paths, target_c
         )
         if signature(actual) != signature(expected):
             raise AssertionError(f"native class-expression DAG parity failed for {target_class!r}")
+
+
+def assert_native_sufficient_rule_spec_parity(schema_paths, data_paths=()) -> None:
+    """Compare reference normalized rules with the new ID-native compiler.
+
+    This is the migration gate for the structural compiler.  It deliberately
+    compares rule *specifications*, before any DAG lowering or production
+    dispatch changes can hide an extraction mismatch.
+    """
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import compile_native_sufficient_rule_specs
+    from .ontology_parse import collect_normalized_sufficient_condition_rules, load_rdflib_graph
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    mapping = store.abox.mapping
+    actual = compile_native_sufficient_rule_specs(store, schema_file_ids=range(len(schema_list)))
+    expected = collect_normalized_sufficient_condition_rules(load_rdflib_graph(schema_list))
+
+    helper_ids = actual.synthetic_helper_class_ids
+
+    def condition_signature(condition):
+        kind = condition.kind.value
+        class_id = None
+        if condition.class_term is not None:
+            class_id = mapping.class_to_idx.get(condition.class_term, helper_ids.get(condition.class_term))
+        node_id = mapping.node_to_idx.get(condition.node_term) if condition.node_term is not None else None
+        datatype_id = mapping.datatype_to_idx.get(condition.datatype_term) if condition.datatype_term is not None else None
+        prop_id = mapping.prop_to_idx.get(condition.prop_term) if condition.prop_term is not None else None
+        return (
+            kind, class_id, node_id, datatype_id, condition.numeric_min,
+            condition.numeric_max, condition.min_inclusive, condition.max_inclusive, prop_id,
+            condition.prop_direction.value, condition.cardinality_target,
+            tuple(condition_signature(child) for child in condition.children),
+        )
+
+    expected_rows = {
+        (
+            mapping.class_to_idx.get(rule.consequent_class, helper_ids.get(rule.consequent_class)),
+            condition_signature(rule.antecedent),
+            rule.source_kind,
+            tuple(sorted(rule.tags)),
+        )
+        for rule in expected.rules
+    }
+    actual_rows = {
+        (
+            rule.consequent_class_id,
+            (
+                rule.antecedent.kind, rule.antecedent.class_id, rule.antecedent.node_id,
+                rule.antecedent.datatype_id, rule.antecedent.numeric_min,
+                rule.antecedent.numeric_max, rule.antecedent.min_inclusive,
+                rule.antecedent.max_inclusive, rule.antecedent.prop_id,
+                rule.antecedent.prop_direction, rule.antecedent.cardinality_target,
+                tuple(condition_signature_from_native(child) for child in rule.antecedent.children),
+            ),
+            rule.source_kind,
+            tuple(sorted(rule.tags)),
+        )
+        for rule in actual.rules
+    }
+    if expected_rows != actual_rows:
+        def preview(rows):
+            return "; ".join(repr(row) for row in sorted(rows, key=repr)[:2]) or "none"
+        raise AssertionError(
+            "native sufficient-rule spec parity failed: "
+            f"rdflib-only={len(expected_rows - actual_rows)} ({preview(expected_rows - actual_rows)}), "
+            f"native-only={len(actual_rows - expected_rows)} ({preview(actual_rows - expected_rows)})"
+        )
+
+
+def assert_native_unsupported_sufficient_shape_parity(schema_paths, data_paths=()) -> None:
+    """Check that both compilers explicitly classify the same skipped shapes."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import compile_native_sufficient_rule_specs
+    from .ontology_parse import collect_normalized_sufficient_condition_rules, load_rdflib_graph
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    reference = collect_normalized_sufficient_condition_rules(load_rdflib_graph(schema_list))
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    native = compile_native_sufficient_rule_specs(store, schema_file_ids=range(len(schema_list)))
+
+    def reference_marker(text: str) -> tuple[str, str]:
+        source_kind = text.split("(", 1)[0]
+        if "forall(" in text:
+            reason = "all_values_from"
+        elif "maxCardinality(" in text or "maxQualifiedCardinality(" in text:
+            reason = "max_cardinality"
+        elif "cardinality(" in text or "qualifiedCardinality(" in text:
+            reason = "exact_cardinality"
+        elif "not(" in text:
+            reason = "complement"
+        elif "http://www.w3.org/2001/XMLSchema#" in text:
+            reason = "datatype_consequent"
+        else:
+            reason = "unsupported_expression"
+        return source_kind, reason
+
+    expected = Counter(reference_marker(text) for text in reference.skipped_axioms)
+    actual = Counter(
+        (spec.source_kind, reason)
+        for spec in native.unsupported_axioms
+        for reason in spec.reasons
+    )
+    if expected != actual:
+        raise AssertionError(
+            "native unsupported sufficient-shape parity failed: "
+            f"rdflib-only={dict(expected - actual)}, native-only={dict(actual - expected)}"
+        )
+
+
+def assert_native_sufficient_rule_dag_parity(schema_paths, data_paths, target_classes) -> None:
+    """Compare reader-based and direct-ID DAG lowering for selected targets."""
+    from fastkg import load_files
+    from rdflib import URIRef
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import (
+        compile_native_sufficient_rule_specs,
+        compile_native_sufficient_rule_specs_to_dag,
+        get_native_schema_maps,
+        native_schema_reader,
+    )
+    from .ontology_parse import (
+        _extend_native_abox_vocabulary,
+        build_ontology_compile_context,
+        collect_normalized_sufficient_condition_rules,
+        compile_sufficient_condition_dag,
+    )
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    schema_ids = tuple(range(len(schema_list)))
+    reader = native_schema_reader(store, schema_file_ids=schema_ids)
+    reference_rules = collect_normalized_sufficient_condition_rules(reader)
+    context = build_ontology_compile_context(reader)
+    native_rules = compile_native_sufficient_rule_specs(store, schema_file_ids=schema_ids)
+    maps = get_native_schema_maps(store, schema_file_ids=schema_ids)
+    mapping = _extend_native_abox_vocabulary(
+        store.abox,
+        schema_property_terms=(),
+        schema_class_terms=native_rules.synthetic_helper_terms,
+        schema_datatype_terms=(),
+    ).mapping
+
+    def signature(dag):
+        return (
+            dag.root_idx,
+            tuple(tuple(layer) for layer in dag.layers),
+            tuple(
+                (
+                    node.ctype, node.class_idx, node.node_idx, node.datatype_idx,
+                    node.numeric_min, node.numeric_max, node.min_inclusive,
+                    node.max_inclusive, node.prop_idx, node.prop_direction,
+                    node.cardinality_target, node.cardinality_delta,
+                    node.cardinality_agg, tuple(node.child_indices or ()),
+                    node.intersection_agg, node.scale_factor,
+                )
+                for node in dag.nodes
+            ),
+        )
+
+    for target in target_classes:
+        target_term = URIRef(str(target))
+        expected = compile_sufficient_condition_dag(
+            reader, mapping, target_term,
+            rule_set=reference_rules, compile_context=context,
+        )
+        actual = compile_native_sufficient_rule_specs_to_dag(
+            mapping, native_rules, maps,
+            mapping.class_to_idx[target_term],
+        )
+        if signature(actual) != signature(expected):
+            raise AssertionError(f"native sufficient-rule DAG parity failed for {target_term!r}")
+
+
+def assert_native_sufficient_rule_closure_parity(schema_paths, data_paths, target_classes) -> None:
+    """Compare reader and ID-native sufficient-rule dependency closures."""
+    from fastkg import load_files
+    from rdflib import URIRef
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import (
+        compile_native_sufficient_rule_specs,
+        compute_native_sufficient_rule_dependency_closure,
+        index_native_sufficient_rule_specs,
+        native_schema_reader,
+    )
+    from .ontology_parse import (
+        _extend_native_abox_vocabulary,
+        collect_normalized_sufficient_condition_rules,
+        compute_sufficient_rule_dependency_closure,
+    )
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    schema_ids = tuple(range(len(schema_list)))
+    native_rules = compile_native_sufficient_rule_specs(store, schema_file_ids=schema_ids)
+    mapping = _extend_native_abox_vocabulary(
+        store.abox,
+        schema_property_terms=(),
+        schema_class_terms=native_rules.synthetic_helper_terms,
+        schema_datatype_terms=(),
+    ).mapping
+    targets = [URIRef(str(target)) for target in target_classes]
+    expected = compute_sufficient_rule_dependency_closure(
+        collect_normalized_sufficient_condition_rules(
+            native_schema_reader(store, schema_file_ids=schema_ids)
+        ),
+        targets,
+    )
+    actual = compute_native_sufficient_rule_dependency_closure(
+        native_rules,
+        [mapping.class_to_idx[target] for target in targets],
+        rule_index=index_native_sufficient_rule_specs(native_rules),
+    )
+    helper_by_id = {value: key for key, value in native_rules.synthetic_helper_class_ids.items()}
+
+    def term_for(class_id):
+        if 0 <= class_id < len(mapping.class_terms):
+            return mapping.class_terms[class_id]
+        return helper_by_id[class_id]
+
+    def compare(label, expected_terms, actual_ids):
+        expected_set, actual_set = set(expected_terms), {term_for(value) for value in actual_ids}
+        if expected_set != actual_set:
+            raise AssertionError(
+                f"native sufficient-rule {label} closure parity failed: "
+                f"reader-only={sorted(map(str, expected_set - actual_set))[:3]}, "
+                f"native-only={sorted(map(str, actual_set - expected_set))[:3]}"
+            )
+
+    compare("target", expected.target_classes, actual.target_class_ids)
+    compare("referenced class", expected.referenced_named_classes, actual.referenced_class_ids)
+    compare("inferable class", expected.inferable_named_classes, actual.inferable_class_ids)
+    expected_properties = set(expected.referenced_properties)
+    actual_properties = {mapping.prop_terms[value] for value in actual.referenced_property_ids}
+    if expected_properties != actual_properties:
+        raise AssertionError(
+            "native sufficient-rule property closure parity failed: "
+            f"reader-only={sorted(map(str, expected_properties - actual_properties))[:3]}, "
+            f"native-only={sorted(map(str, actual_properties - expected_properties))[:3]}"
+        )
+
+
+def condition_signature_from_native(condition):
+    """Stable tuple form for an ID-native sufficient-condition spec."""
+    return (
+        condition.kind, condition.class_id, condition.node_id,
+        condition.datatype_id, condition.numeric_min, condition.numeric_max,
+        condition.min_inclusive, condition.max_inclusive, condition.prop_id, condition.prop_direction,
+        condition.cardinality_target,
+        tuple(condition_signature_from_native(child) for child in condition.children),
+    )
 
 
 def assert_phase_c_native_schema_acceptance(

@@ -337,6 +337,79 @@ preserves mapping identity, so normal fastkg lowering performs no
 assertion-array reindexing. Its performance portion is supported by the
 checkpoint above.
 
+**Follow-up (in progress):** `NativeSchemaMaps` now also has a parallel
+structural-ID sufficient-rule compiler, `compile_native_sufficient_rule_specs()`.
+It recursively walks native expression/list IDs and emits normalized positive
+rule specifications, including deterministic virtual IDs for union helper
+classes. `assert_native_sufficient_rule_spec_parity()` compares these specs to
+the existing RDFLib rule compiler before any production dispatch is changed;
+the target-role, nested-intersection, and disjunction-chain toys currently
+pass. The gate now also covers a numeric datatype-facet toy; fastkg retains
+XSD facet rows (`minInclusive`, `minExclusive`, `maxInclusive`, and
+`maxExclusive`, plus the other standard lexical facets) in its structural
+schema payload. This compiler is intentionally not the production DAG source
+yet: remaining complex-expression shapes must first be covered by the same
+spec-level gate.
+
+The companion unsupported-shape gate compares the reference compiler's
+intentional skips with explicit native structural markers. It currently covers
+datatype range consequents, complements, universal restrictions, and
+maximum/exact cardinalities on OWL2EL-1, OWL2DL-1, and the negative-conclusion
+toy. These are completeness markers, not executable positive rules; adding
+their semantics requires a corresponding reference-compiler and DAG-evaluator
+extension.
+
+Direct lowering of supported `NativeSufficientRuleSpec` conditions into
+`ConstraintDAG` nodes is now implemented in parallel with the reader compiler.
+It performs inverse, subproperty, property-chain, and transitive-role expansion
+over integer maps and is DAG-parity checked for target-role, datatype-facet,
+nested-intersection, and union-helper toys.  The graph-free EL stratified
+materializer and the shared fastkg positive-stratified loop now use this
+ID-spec lowering by default for each supported consequent.  A per-target
+unsupported-expression marker, or a missing concrete synthetic-helper
+vocabulary entry, selects the established reader compiler as a narrow
+validation fallback; unrelated unsupported axioms do not globally disable the
+native path. `compile_dataset_class_to_dag(...,
+native_direct_sufficient_rules=True)` remains an explicit API for callers that
+want sufficient-rule semantics, while ordinary full class-expression
+compilation remains on its existing reader route.
+
+**Structural-compiler measurement (2026-10-16):** on the local completed
+OWL2Bench runs, `compile_native_sufficient_rule_specs()` took a median
+11.0 ms for OWL2EL-1 (16,639 nodes; 1.76 s combined fastkg load/lower) and
+11.9 ms for OWL2EL-5 (100,249 nodes; 13.86 s combined load/lower). The fixed
+schema view—not ABox scale—dominates this traversal. Direct per-target DAG
+lowering was about 0.19 ms for a representative OWL2EL-1 target. The current
+reader rule extraction remains much larger (277–315 ms), but is still needed
+for dependency closure during the migration. Therefore C++ expression
+compilation is not presently justified as a performance task: retain the
+Python ID compiler, cache/reuse its result, and revisit native migration only
+if a schema-heavy corpus shows it materially in profiles.
+
+**Native dependency closure (in progress):** the ID-spec layer now builds
+consequent, atomic-class dependency, and property indexes without RDF terms
+and computes target closures over integer IDs. The graph-free EL stratified
+materializer uses that closure by default when every reachable consequent is
+covered by the native compiler; it constructs the reader extraction/index
+fallback only for a target-local unsupported marker or unresolved helper
+vocabulary. Reader/native closure parity is covered for target-role and
+anonymous-union-helper toys, and the graph-free runtime smoke remains green.
+The shared GPU-DL positive-stratified loop now uses the same target-local
+native closure selection and reports it separately in the timing profile. It
+does not perform the redundant reader dependency walk for fastkg candidates;
+focused sameAs, HasKey, datatype-facet, and union-helper GPU-DL stratified
+toys remain in parity. Reader rule extraction/indexing remains for super-DAG
+planning and unsupported-shape compatibility, which is the next TBox-side
+reader dependency to replace for fully supported schema targets.
+
+The shared fastkg GPU-DL initial dataset now imports the complete native
+schema-individual assertion closure, not only schema individuals already
+referenced from a data-file seed. This preserves ontology-file ABox facts such
+as OWL2Bench's schema-side `FootBall owl:sameAs Football` component while
+still filtering out TBox expression syntax. The resulting three-target
+OWL2EL-1 fastkg/RDFLib GPU-DL stratified comparison is exact (1,192 members
+on both routes); this closes the previously observed alias-reporting gap.
+
 **Acceptance gate:** supported TBox compilation produces equivalent DAGs and
 schema maps from native and RDFLib inputs, including mixed schema/ABox files
 and punned identifiers; normal fastkg lowering performs no assertion-array
@@ -360,6 +433,16 @@ remap or RDF-term decode/reintern loop.
    `gpu-el-lite`, `gpu-el`, and `gpu-el-full` modes; callers retain the legacy
    graph route with `rdf_compatibility="required"`, and auto safely falls back
    when fastkg is unavailable.
+   The shared GPU-DL `required` route no longer invokes
+   `native_abox_to_rdflib_graph()` for its schema/data pair: it receives two
+   provenance-filtered `NativeRDFReader` views over the one parser-global
+   store, and their aggregate stays a native read-only view.  This removes the
+   eager RDFLib `Graph.add()`/store rebuild that previously dominated this
+   hand-off.  OWL2EL-1 GPU-DL stratified parity remains exact for Student,
+   Football, and PGStudent (991/2/199), and a converter fail-fast guard plus
+   profiler both report zero conversion calls.  The readers still decode RDF
+   terms into a small read-only Python traversal surface for legacy consumers;
+   replacing those consumers with fully ID-native interfaces remains D.3 work.
 2. **In progress:** keep RDFLib as an optional validation/development
    dependency only. `requirements-runtime.txt` now describes the core runtime
    without RDFLib, while `requirements.txt`/`requirements-validation.txt`
@@ -432,9 +515,10 @@ remap or RDF-term decode/reintern loop.
    `gpu-el` enables sameAs, and `gpu-el-full` enables sameAs plus HasKey.
    Passing an explicit native switch remains an override.
    Graph-free `stratified` mode now also runs the positive sufficient-condition
-   fixpoint for `gpu-el-lite`, `gpu-el`, and `gpu-el-full`: normalized
-   sufficient rules and DAGs are compiled from `NativeSchemaReader`, then
-   class rows are updated directly in the KGraph until stable.  Negative
+   fixpoint for `gpu-el-lite`, `gpu-el`, and `gpu-el-full`: rule dependency
+   closure still uses the compatibility reader during migration, but supported
+   per-target DAG lowering uses native structural ID specs and class rows are
+   updated directly in the KGraph until stable.  Negative
    verification/materialization is deliberately excluded from that bounded
    route. Graph-free `filtered_admissibility` now also implements its positive
    stage: native admissibility candidates are fed back as target type rows,

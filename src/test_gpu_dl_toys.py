@@ -112,6 +112,11 @@ TOY_CASES: tuple[ToyCase, ...] = (
         data="data/toys/toy_target_role_closure_data.ttl",
     ),
     ToyCase(
+        name="toy_datatype_facet",
+        schema="data/toys/toy_datatype_facet_schema.ttl",
+        data="data/toys/toy_datatype_facet_data.ttl",
+    ),
+    ToyCase(
         name="toy_cardinality_sameas_boundary",
         schema="data/toys/toy_cardinality_sameas_boundary_schema.ttl",
         data="data/toys/toy_cardinality_sameas_boundary_data.ttl",

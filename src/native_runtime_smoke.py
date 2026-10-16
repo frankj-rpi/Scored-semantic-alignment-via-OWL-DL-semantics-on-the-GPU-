@@ -4,7 +4,12 @@ from __future__ import annotations
 import argparse
 from rdflib import URIRef
 
-from .native_preprocessing_parity import assert_phase_c_native_schema_acceptance
+from .native_preprocessing_parity import (
+    assert_native_sufficient_rule_closure_parity,
+    assert_native_sufficient_rule_dag_parity,
+    assert_native_unsupported_sufficient_shape_parity,
+    assert_phase_c_native_schema_acceptance,
+)
 from .ontology_parse import (
     evaluate_native_runtime_targets,
     load_reasoning_dataset,
@@ -578,6 +583,42 @@ def run_validation_smoke() -> None:
         ],
         mixed_schema_paths=["data/toys/toy_schema_individual_closure_schema.ttl"],
         mixed_data_paths=["data/toys/toy_schema_individual_closure_data.ttl"],
+    )
+    for schema_path in (
+        "data/owl2bench/OWL2EL-1.owl",
+        "data/owl2bench/OWL2DL-1.owl",
+        "data/toys/toy_negative_conclusion_schema.ttl",
+    ):
+        assert_native_unsupported_sufficient_shape_parity([schema_path])
+    assert_native_sufficient_rule_dag_parity(
+        ["data/toys/toy_target_role_closure_schema.ttl"],
+        ["data/toys/toy_target_role_closure_data.ttl"],
+        ["http://example.org/target-role-closure#Target"],
+    )
+    assert_native_sufficient_rule_dag_parity(
+        ["data/toys/toy_datatype_facet_schema.ttl"],
+        ["data/toys/toy_datatype_facet_data.ttl"],
+        ["http://example.org/datatype-facet#Adult"],
+    )
+    assert_native_sufficient_rule_dag_parity(
+        ["data/toys/toy_hobby_chain_schema.ttl"],
+        ["data/toys/toy_hobby_chain_data.ttl"],
+        ["http://example.org/hobby#PeopleWithHobbyFanFanFan"],
+    )
+    assert_native_sufficient_rule_dag_parity(
+        ["data/toys/toy_disjunction_chain_schema.ttl"],
+        ["data/toys/toy_disjunction_chain_data.ttl"],
+        ["http://example.org/disjunction-chain#Covered"],
+    )
+    assert_native_sufficient_rule_closure_parity(
+        ["data/toys/toy_target_role_closure_schema.ttl"],
+        ["data/toys/toy_target_role_closure_data.ttl"],
+        ["http://example.org/target-role-closure#Target"],
+    )
+    assert_native_sufficient_rule_closure_parity(
+        ["data/toys/toy_disjunction_chain_schema.ttl"],
+        ["data/toys/toy_disjunction_chain_data.ttl"],
+        ["http://example.org/disjunction-chain#Covered"],
     )
 
 

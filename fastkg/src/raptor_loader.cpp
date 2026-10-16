@@ -185,8 +185,21 @@ static bool begins_with(const std::string& value, std::string_view prefix) {
 }
 
 static bool is_schema_predicate(const std::string& predicate) {
+    static const std::set<std::string> xsd_facet_predicates = {
+        "http://www.w3.org/2001/XMLSchema#minInclusive",
+        "http://www.w3.org/2001/XMLSchema#minExclusive",
+        "http://www.w3.org/2001/XMLSchema#maxInclusive",
+        "http://www.w3.org/2001/XMLSchema#maxExclusive",
+        "http://www.w3.org/2001/XMLSchema#minLength",
+        "http://www.w3.org/2001/XMLSchema#maxLength",
+        "http://www.w3.org/2001/XMLSchema#length",
+        "http://www.w3.org/2001/XMLSchema#pattern",
+        "http://www.w3.org/2001/XMLSchema#totalDigits",
+        "http://www.w3.org/2001/XMLSchema#fractionDigits",
+    };
     return begins_with(predicate, RDF_NS) || begins_with(predicate, RDFS_NS) ||
-        begins_with(predicate, OWL_NS);
+        begins_with(predicate, OWL_NS) ||
+        xsd_facet_predicates.find(predicate) != xsd_facet_predicates.end();
 }
 
 static bool is_class_role_predicate(const std::string& predicate) {
