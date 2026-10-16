@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/singleton-nominal#> .
+
+ex:alias a ex:Singleton ; ex:p ex:object .

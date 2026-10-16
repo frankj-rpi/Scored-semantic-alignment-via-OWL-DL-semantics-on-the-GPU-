@@ -75,6 +75,18 @@ py -m venv .venv
 pip install -r requirements.txt
 ```
 
+`requirements.txt` is the development/validation environment and includes
+RDFLib.  The planned fastkg-only runtime environment is represented by
+`requirements-runtime.txt` plus `pip install -e fastkg`; it is intentionally
+not yet a supported replacement for the development environment while the
+remaining RDFLib compatibility graph imports are being removed.
+
+The current CI coverage distinguishes three boundaries: an RDFLib-free fastkg
+parser check, a TensorKG graph-free smoke path (which still uses RDF term
+objects), and the full RDFLib validation/parity suite. This separation makes
+the migration measurable without claiming TensorKG is package-RDFLib-free
+before it actually is.
+
 On Linux or macOS:
 
 ```bash

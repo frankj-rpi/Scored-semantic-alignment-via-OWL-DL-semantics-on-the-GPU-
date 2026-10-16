@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/atomic-domain-range#> .
+
+ex:source ex:p ex:target .

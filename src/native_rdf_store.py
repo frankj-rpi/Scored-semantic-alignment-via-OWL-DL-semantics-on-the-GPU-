@@ -35,6 +35,34 @@ _DECLARATION_TYPES = {
 
 
 @dataclass
+class NativeAssertionDelta:
+    """Deduplicated mutable ABox consequences in compact integer arrays."""
+    type_rows: np.ndarray = field(default_factory=lambda: np.empty((0, 2), dtype=np.int64))
+    edge_rows: np.ndarray = field(default_factory=lambda: np.empty((0, 3), dtype=np.int32))
+
+    @staticmethod
+    def _rows(values: Iterable[tuple], width: int, dtype) -> np.ndarray:
+        rows = np.asarray(list(values), dtype=dtype)
+        return rows.reshape((-1, width)) if rows.size else np.empty((0, width), dtype=dtype)
+
+    def add_types(self, pairs: Iterable[tuple[int, int]]) -> int:
+        rows = self._rows(pairs, 2, np.int64)
+        if not rows.size:
+            return 0
+        before = self.type_rows.shape[0]
+        self.type_rows = np.unique(np.concatenate((self.type_rows, rows), axis=0), axis=0)
+        return self.type_rows.shape[0] - before
+
+    def add_edges(self, triples: Iterable[tuple[int, int, int]]) -> int:
+        rows = self._rows(triples, 3, np.int32)
+        if not rows.size:
+            return 0
+        before = self.edge_rows.shape[0]
+        self.edge_rows = np.unique(np.concatenate((self.edge_rows, rows), axis=0), axis=0)
+        return self.edge_rows.shape[0] - before
+
+
+@dataclass
 class NativeAssertionOverlay:
     """Mutable assertion view retaining the store's original global IDs.
 
@@ -46,18 +74,13 @@ class NativeAssertionOverlay:
     store: "NativeRDFStore"
     type_mask: np.ndarray
     edge_mask: np.ndarray
-    added_type_pairs: set[tuple[int, int]] = field(default_factory=set)
-    added_edge_triples: set[tuple[int, int, int]] = field(default_factory=set)
+    delta: NativeAssertionDelta = field(default_factory=NativeAssertionDelta)
 
     def add_type_ids(self, pairs: Iterable[tuple[int, int]]) -> int:
-        before = len(self.added_type_pairs)
-        self.added_type_pairs.update((int(node), int(cls)) for node, cls in pairs)
-        return len(self.added_type_pairs) - before
+        return self.delta.add_types(pairs)
 
     def add_edge_ids(self, triples: Iterable[tuple[int, int, int]]) -> int:
-        before = len(self.added_edge_triples)
-        self.added_edge_triples.update((int(src), int(prop), int(dst)) for src, prop, dst in triples)
-        return len(self.added_edge_triples) - before
+        return self.delta.add_edges(triples)
 
     def add_rdf_assertions(self, triples: Iterable[tuple], *, strict: bool = True) -> int:
         """Add logical RDF assertions using the existing global vocabulary.
@@ -146,9 +169,9 @@ class NativeAssertionOverlay:
         data_nodes = set(map(int, base.type_src[self.type_mask]))
         data_nodes.update(map(int, base.edge_src[self.edge_mask]))
         data_nodes.update(map(int, base.edge_dst[self.edge_mask]))
-        data_nodes.update(src for src, _cls in self.added_type_pairs)
-        data_nodes.update(src for src, _prop, _dst in self.added_edge_triples)
-        data_nodes.update(dst for _src, _prop, dst in self.added_edge_triples)
+        data_nodes.update(map(int, self.delta.type_rows[:, 0]))
+        data_nodes.update(map(int, self.delta.edge_rows[:, 0]))
+        data_nodes.update(map(int, self.delta.edge_rows[:, 2]))
         # A fact duplicated in a schema and data file may retain only the
         # schema provenance after fastkg deduplicates it.  The RDF data view
         # still establishes that its individual is a seed.
@@ -173,15 +196,13 @@ class NativeAssertionOverlay:
     def native_abox(self) -> NativeABox:
         """Expose the current view without compacting the global vocabulary."""
         base = self.store.abox
-        type_pairs = {(int(src), int(cls)) for src, cls in zip(base.type_src[self.type_mask], base.type_cls[self.type_mask])}
-        edge_rows = {(int(src), int(prop), int(dst)) for src, prop, dst in zip(base.edge_src[self.edge_mask], base.edge_prop[self.edge_mask], base.edge_dst[self.edge_mask])}
-        type_pairs.update(self.added_type_pairs)
-        edge_rows.update(self.added_edge_triples)
-        types = np.asarray(sorted(type_pairs), dtype=np.int64) if type_pairs else np.empty((0, 2), dtype=np.int64)
-        edges = np.asarray(sorted(edge_rows), dtype=np.int32) if edge_rows else np.empty((0, 3), dtype=np.int32)
-        active_nodes = set(node for node, _cls in type_pairs)
-        active_nodes.update(src for src, _prop, _dst in edge_rows)
-        active_nodes.update(dst for _src, _prop, dst in edge_rows)
+        base_types = np.column_stack((base.type_src[self.type_mask], base.type_cls[self.type_mask]))
+        base_edges = np.column_stack((base.edge_src[self.edge_mask], base.edge_prop[self.edge_mask], base.edge_dst[self.edge_mask]))
+        types = np.unique(np.concatenate((base_types, self.delta.type_rows), axis=0), axis=0)
+        edges = np.unique(np.concatenate((base_edges, self.delta.edge_rows), axis=0), axis=0)
+        active_nodes = set(map(int, types[:, 0]))
+        active_nodes.update(map(int, edges[:, 0]))
+        active_nodes.update(map(int, edges[:, 2]))
         literal_datatype_idx = base.literal_datatype_idx.clone()
         literal_numeric_value = base.literal_numeric_value.clone()
         inactive = torch.ones(len(base.mapping.node_terms), dtype=torch.bool)
@@ -199,11 +220,53 @@ class NativeAssertionOverlay:
 
 
 @dataclass(frozen=True)
+class NativeSchemaView:
+    """Indexed structural facts over the store's unchanged global IDs.
+
+    The C++ parser emits candidate OWL/RDFS/RDF structural rows directly.  A
+    later native schema compiler may refine their role; this view intentionally
+    does not copy, decode, or compact the underlying assertion arrays.
+    """
+    store: "NativeRDFStore"
+    type_indices: np.ndarray
+    edge_indices: np.ndarray
+
+    def _filter_file_ids(self, indices: np.ndarray, provenance: np.ndarray, file_ids: Iterable[int] | None) -> np.ndarray:
+        if file_ids is None:
+            return indices
+        requested = np.asarray(tuple(file_ids), dtype=np.int32)
+        return indices[np.isin(provenance[indices], requested)]
+
+    def type_rows(self, file_ids: Iterable[int] | None = None) -> np.ndarray:
+        indices = self._filter_file_ids(self.type_indices, self.store.type_file_ids, file_ids)
+        base = self.store.abox
+        return np.column_stack((base.type_src[indices], base.type_cls[indices]))
+
+    def edge_rows(self, file_ids: Iterable[int] | None = None) -> np.ndarray:
+        indices = self._filter_file_ids(self.edge_indices, self.store.edge_file_ids, file_ids)
+        base = self.store.abox
+        return np.column_stack((base.edge_src[indices], base.edge_prop[indices], base.edge_dst[indices]))
+
+
+@dataclass(frozen=True)
 class NativeRDFStore:
     """Combined parsed RDF facts with stable IDs across every source file."""
     abox: NativeABox
     type_file_ids: np.ndarray
     edge_file_ids: np.ndarray
+    schema_type_ids: np.ndarray
+    schema_edge_ids: np.ndarray
+    negative_assertion_sources: np.ndarray
+    negative_assertion_properties: np.ndarray
+    negative_assertion_targets: np.ndarray
+    negative_assertion_file_ids: np.ndarray
+    negative_type_sources: np.ndarray
+    negative_type_class_ids: np.ndarray
+    negative_type_file_ids: np.ndarray
+    payload_version: str = "legacy"
+    schema_maps_cache: dict[tuple[int, ...] | None, object] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @classmethod
     def from_fastkg_payload(cls, payload) -> "NativeRDFStore":
@@ -212,7 +275,42 @@ class NativeRDFStore:
         edge_files = np.asarray(payload["edge_file_ids"], dtype=np.int32)
         if len(type_files) != len(abox.type_src) or len(edge_files) != len(abox.edge_src):
             raise ValueError("fastkg provenance arrays are not aligned with assertions")
-        return cls(abox, type_files, edge_files)
+        mapping = abox.mapping
+        schema_type_ids = np.asarray(payload.get("schema_type_ids", [
+            index for index, cls_idx in enumerate(abox.type_cls)
+            if mapping.class_terms[int(cls_idx)] in _DECLARATION_TYPES
+        ]), dtype=np.int32)
+        schema_edge_ids = np.asarray(payload.get("schema_edge_ids", [
+            index for index, prop_idx in enumerate(abox.edge_prop)
+            if mapping.prop_terms[int(prop_idx)] in _SCHEMA_PREDICATES
+        ]), dtype=np.int32)
+        if (schema_type_ids.size and (schema_type_ids.min() < 0 or schema_type_ids.max() >= len(abox.type_src))) or (
+            schema_edge_ids.size and (schema_edge_ids.min() < 0 or schema_edge_ids.max() >= len(abox.edge_src))
+        ):
+            raise ValueError("fastkg schema indexes are out of range")
+        negative_sources = np.asarray(payload.get("negative_assertion_sources", ()), dtype=np.int32)
+        negative_properties = np.asarray(payload.get("negative_assertion_properties", ()), dtype=np.int32)
+        negative_targets = np.asarray(payload.get("negative_assertion_targets", ()), dtype=np.int32)
+        negative_files = np.asarray(payload.get("negative_assertion_file_ids", ()), dtype=np.int32)
+        if not (len(negative_sources) == len(negative_properties) == len(negative_targets) == len(negative_files)):
+            raise ValueError("fastkg negative-property arrays are not aligned")
+        negative_type_sources = np.asarray(payload.get("negative_type_sources", ()), dtype=np.int32)
+        negative_type_classes = np.asarray(payload.get("negative_type_class_ids", ()), dtype=np.int32)
+        negative_type_files = np.asarray(payload.get("negative_type_file_ids", ()), dtype=np.int32)
+        if not (len(negative_type_sources) == len(negative_type_classes) == len(negative_type_files)):
+            raise ValueError("fastkg negative-type arrays are not aligned")
+        if negative_sources.size and (
+            negative_sources.min() < 0 or negative_sources.max() >= len(abox.mapping.node_terms) or
+            negative_targets.min() < 0 or negative_targets.max() >= len(abox.mapping.node_terms) or
+            negative_properties.min() < 0 or negative_properties.max() >= len(abox.mapping.prop_terms)
+        ):
+            raise ValueError("fastkg negative-property arrays contain out-of-range IDs")
+        return cls(
+            abox, type_files, edge_files, schema_type_ids, schema_edge_ids,
+            negative_sources, negative_properties, negative_targets, negative_files,
+            negative_type_sources, negative_type_classes, negative_type_files,
+            str(payload.get("payload_version", "legacy")),
+        )
 
     def assertions_from_files(self, file_ids: Iterable[int]) -> NativeABox:
         ids = np.asarray(tuple(file_ids), dtype=np.int32)
@@ -251,6 +349,10 @@ class NativeRDFStore:
     def schema_view(self, file_ids: Iterable[int] | None = None) -> NativeAssertionOverlay:
         """Global-ID schema/RBox view; callers classify/compile its facts."""
         return self.assertion_overlay(file_ids=file_ids, abox_only=False)
+
+    def native_schema_view(self) -> NativeSchemaView:
+        """Return C++-indexed structural rows for the Phase C schema compiler."""
+        return NativeSchemaView(self, self.schema_type_ids, self.schema_edge_ids)
 
     def mutable_abox_view(self, file_ids: Iterable[int] | None = None) -> NativeAssertionOverlay:
         """Global-ID logical ABox view used by the next lowering architecture."""

@@ -1,0 +1,6 @@
+@prefix ex: <http://example.org/haskey#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:Person a owl:Class ; owl:hasKey ( ex:email ) .
+ex:email a owl:DatatypeProperty .
+ex:p a owl:ObjectProperty .

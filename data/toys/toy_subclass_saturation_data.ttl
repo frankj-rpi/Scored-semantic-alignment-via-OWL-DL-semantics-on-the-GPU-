@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/subclass-saturation#> .
+
+ex:alice a ex:Seed .

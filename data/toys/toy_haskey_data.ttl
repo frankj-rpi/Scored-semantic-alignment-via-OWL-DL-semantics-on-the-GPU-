@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/haskey#> .
+
+ex:alice a ex:Person ; ex:email "alice@example.org" ; ex:p ex:object .
+ex:alias a ex:Person ; ex:email "alice@example.org" .

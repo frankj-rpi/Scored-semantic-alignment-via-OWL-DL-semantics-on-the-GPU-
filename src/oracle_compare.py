@@ -45,6 +45,7 @@ from .ontology_parse import (
     collect_negative_fragment_support_status,
     collect_named_class_terms,
     compile_class_to_dag,
+    compile_dataset_class_to_dag,
     compile_sufficient_condition_dag,
     describe_rdflib_graph_load_source,
     load_data_graph,
@@ -53,6 +54,7 @@ from .ontology_parse import (
     materialize_positive_sufficient_class_inferences,
     materialize_negative_class_blockers,
     materialize_negative_class_inferences,
+    materialize_native_runtime_negative_class_inferences,
     materialize_stratified_class_inferences,
     materialize_supported_class_inferences,
     plan_reasoning_preprocessing,
@@ -1415,6 +1417,30 @@ def _remove_blocked_members_by_target(
     return filtered
 
 
+def _materialize_runtime_negative_classes(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[URIRef],
+    threshold: float,
+):
+    """Use the fastkg-backed negative closure whenever its shared store survives.
+
+    The legacy materializer remains the reference for in-memory/RDFLib datasets.
+    Both implementations return the same result contract, so downstream
+    certification and blocker aggregation deliberately remain shared.
+    """
+    if dataset.native_schema_store is not None and dataset.native_schema_file_ids is not None:
+        return materialize_native_runtime_negative_class_inferences(
+            dataset,
+            target_classes=target_classes,
+            threshold=threshold,
+        )
+    return materialize_negative_class_inferences(
+        dataset=dataset,
+        target_classes=target_classes,
+        threshold=threshold,
+    )
+
+
 def _collect_supported_negative_blocked_members_by_target(
     dataset: ReasoningDataset,
     target_classes: Sequence[URIRef],
@@ -1424,10 +1450,8 @@ def _collect_supported_negative_blocked_members_by_target(
 ) -> Dict[URIRef, Set[Identifier]]:
     negative_materialization = negative_materialization_result
     if negative_materialization is None:
-        negative_materialization = materialize_negative_class_inferences(
-            dataset=dataset,
-            target_classes=target_classes,
-            threshold=threshold,
+        negative_materialization = _materialize_runtime_negative_classes(
+            dataset, target_classes, threshold
         )
     negative_blockers = materialize_negative_class_blockers(
         dataset=negative_materialization.dataset,
@@ -1454,10 +1478,8 @@ def _collect_supported_negative_certified_members_by_target(
 ) -> Dict[URIRef, Set[Identifier]]:
     negative_materialization = negative_materialization_result
     if negative_materialization is None:
-        negative_materialization = materialize_negative_class_inferences(
-            dataset=dataset,
-            target_classes=target_classes,
-            threshold=threshold,
+        negative_materialization = _materialize_runtime_negative_classes(
+            dataset, target_classes, threshold
         )
     certified_members_by_target: Dict[URIRef, Set[Identifier]] = {
         target_term: set() for target_term in target_classes
@@ -1496,10 +1518,8 @@ def _certify_supported_admissibility_members(
     }
     negative_materialization_result = None
     if enable_negative_materialization or enable_negative_verification:
-        negative_materialization_result = materialize_negative_class_inferences(
-            dataset=dataset,
-            target_classes=target_classes,
-            threshold=threshold,
+        negative_materialization_result = _materialize_runtime_negative_classes(
+            dataset, target_classes, threshold
         )
     if enable_negative_materialization and negative_materialization_result is not None:
         certified_members = _collect_supported_negative_certified_members_by_target(
@@ -2138,16 +2158,27 @@ def _compile_and_evaluate_query_dataset(
     compile_kwargs = _query_mode_compilation_kwargs(engine_mode)
     compile_t0 = perf_counter()
     for target_term in target_classes:
-        dag = compile_class_to_dag(
-            compile_graph,
-            dataset.mapping,
-            target_term,
-            augment_property_domain_range=query_plan.augment_property_domain_range.enabled,
-            dependency_analysis=dependency_analysis,
-            compile_context=compile_context,
-            allow_extended_cardinality=allow_extended_cardinality,
-            **compile_kwargs,
-        )
+        if dataset.native_schema_store is not None and compile_graph is dataset.ontology_graph:
+            # Native file-backed datasets compile through the Phase C schema
+            # reader.  The reader builds its matching context internally.
+            dag = compile_dataset_class_to_dag(
+                dataset,
+                target_term,
+                augment_property_domain_range=query_plan.augment_property_domain_range.enabled,
+                allow_extended_cardinality=allow_extended_cardinality,
+                **compile_kwargs,
+            )
+        else:
+            dag = compile_class_to_dag(
+                compile_graph,
+                dataset.mapping,
+                target_term,
+                augment_property_domain_range=query_plan.augment_property_domain_range.enabled,
+                dependency_analysis=dependency_analysis,
+                compile_context=compile_context,
+                allow_extended_cardinality=allow_extended_cardinality,
+                **compile_kwargs,
+            )
         dags_by_target[target_term] = dag
         reasoner.add_concept(str(target_term), dag)
     dag_compile_elapsed_ms = (perf_counter() - compile_t0) * 1000.0

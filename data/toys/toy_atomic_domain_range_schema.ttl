@@ -1,0 +1,9 @@
+@prefix ex: <http://example.org/atomic-domain-range#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Seed a owl:Class ; rdfs:subClassOf ex:SeedSuper .
+ex:SeedSuper a owl:Class .
+ex:RangeSeed a owl:Class ; rdfs:subClassOf ex:RangeSuper .
+ex:RangeSuper a owl:Class .
+ex:p a owl:ObjectProperty ; rdfs:domain ex:Seed ; rdfs:range ex:RangeSeed .

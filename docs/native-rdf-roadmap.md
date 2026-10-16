@@ -82,6 +82,58 @@ boundaries.
   RDFLib reference and final KGraph lowering.
 - Native hierarchy, domain/range, reflexive, and sameAs lowering now use
   numeric assertion arrays after a one-time schema-term-to-ID compilation.
+- Fastkg-backed GPU-DL stratified execution now makes native sameAs/HasKey
+  saturation the default both during initial lowering and when a subsequent
+  inferred type activates an identity axiom.  The loop ensures the internal
+  `owl:sameAs` property ID exists without constructing a compatibility graph,
+  runs the union-find/array kernel, preserves the parser-global schema store
+  on the replacement dataset, and records the per-iteration native equality
+  time.  Compatibility refresh remains only for inputs without a native ABox
+  and schema store.  Focused singleton-nominal and HasKey fastkg-vs-RDFLib
+  status/edge parity plus native graph-free smoke pass; timing records show
+  equality-bearing dataset builds are all-native and never exceed one refresh.
+  A bounded GPU-DL OWL2Bench side-by-side check on OWL2EL-1 (six named
+  targets) matches final members, inferred assertions, `owl:sameAs` closure,
+  and blocker/conflict status. Its raw full-edge comparison differs only
+  because the legacy RDFLib path expands schema `owl:AllDifferent` into 4,850
+  `owl:differentFrom` structural edges while the native logical ABox correctly
+  excludes that TBox content; the equality-edge comparison itself is exact.
+  The fastkg run has one all-native initial dataset build and no fallback
+  reason. On this workstation the RDFLib comparator for OWL2EL-2 exceeded the
+  bounded validation window even for a three-target slice, while fastkg
+  completed its corresponding run all-native; repeat that comparison in the
+  scheduled, higher-budget benchmark job rather than treating it as a parity
+  failure.
+- Fastkg-backed GPU-DL positive stratified preprocessing no longer creates a
+  mutable RDFLib `current_data_graph` working copy before its first dataset
+  build. Native type updates and equality-triggered swaps stay in
+  `NativeABox`/`KGraph`; the compatibility graph is allocated lazily only if a
+  run actually enters a legacy update branch. The focused fastkg GPU-DL timing
+  now reports `initial_data_copy_ms = 0.0`, while the RDFLib reference still
+  reports its expected copy and fallback classification.
+- Supported fastkg GPU-DL initial dataset construction now reuses the
+  already-parsed global `NativeRDFStore`, rather than calling
+  `build_reasoning_dataset_from_graphs()`. It applies the native positive
+  kernels and native target-role closure, then seeds the stratified loop with
+  a `ReasoningDataset` whose schema/data/ontology compatibility graphs are
+  all `None`. Eager HasKey components now use an ID-native canonicalization
+  mode: union-find finds the component, then type and edge rows are remapped
+  to its stable RDF-term-order representative without publishing derived
+  `sameAs` edges. This exactly matches the established GPU-DL HasKey fixture,
+  including propagation of the representative's object-property facts, while
+  keeping the fastkg result graph-free. Normalized sufficient-rule synthetic
+  anonymous helper IDs (`urn:dag:anon-class:<sha1>`) are now appended to the
+  native class vocabulary before initial KGraph construction, without
+  reindexing or remapping any parser-global assertion arrays. This clears the
+  direct GPU-DL initial path for the supported anonymous-union helper cases;
+  the negative-contrapositive fixture now has an all-native first iteration
+  and a final dataset with no compatibility graphs. The current source of
+  those deterministic helper IDs is the transitional Python schema compiler,
+  so native C++ TBox expression compilation remains the later Phase C/D
+  cleanup—not an already-completed fastkg export feature. The singleton and
+  HasKey fixtures exercise the native branch with one all-native iteration,
+  while the native graph-free smoke and focused GPU-DL parity checks remain
+  green.
 - Native target-role closure now compiles the supported RBox rules to property
   IDs and uses semi-naive per-property CSR adjacency joins for subproperties,
   inverses, chains, and transitivity.  Its focused production fixture has
@@ -155,13 +207,47 @@ normal lowering.
 **Goal:** turn the parity-correct Python adapter algorithms into efficient
 integer-native operations.
 
-1. Store mutable type/edge deltas in ID form; avoid Python RDF-term sets in
-   operational passes.
-2. Implement semi-naive deltas for sameAs and target-role saturation.
-3. Add indexed domain/range and inverse/chain joins using CSR and reverse CSR
-   where beneficial.
-4. Benchmark each pass separately, including memory allocation and fallback
-   rates.
+1. **Substantially complete:** `NativeAssertionOverlay` stores mutable
+   type/edge deltas as typed integer arrays, and target-role saturation uses
+   per-property array batches plus CSR joins.  SameAs already operates over
+   node IDs and array outputs.  Its expansion now skips singleton components,
+   avoiding tens of thousands of temporary batches; on OWL2EL-1 this reduced
+   sameAs lowering from about 1.18 s to 184 ms while retaining parity.
+2. **Substantially complete:** target-role saturation is semi-naive: every
+   round joins a changed property against full property indexes, and reuses a
+   property's CSR index until that property receives new assertions.  SameAs
+   uses direct union-find component closure rather than iterative saturation;
+   future work here is only warranted if profiling finds large non-singleton
+   components to be a bottleneck.
+3. **Substantially complete:** domain/range lowering builds one property-major
+   index and takes slices for each relevant predicate, rather than rescanning
+   all edges per predicate.  Target-role chain joins already use forward CSR.
+   The inverse rule is a direct delta-column swap, so a reverse CSR would add
+   memory and construction cost without avoiding a join; retain it as a
+   benchmark-triggered option for a future inverse-heavy operation.
+4. **Complete for the Phase B acceptance gate:**
+   `python -m src.native_preprocessing_benchmark` runs
+   isolated profiles and records wall time, per-pass timers, native fallback
+   rate, and optional Python-traced peak allocation.  Its initial OWL2EL-1
+   single-run baseline (without allocation tracing) measured native hierarchy
+   at 110 ms versus RDFLib's 1.81 s, and native atomic domain/range at 114 ms
+   versus RDFLib's 370 ms; native Horn domain/range, sameAs, reflexive, and
+   target-role passes measured 89, 135, 77, and 265 ms respectively, all with
+   a 0% fallback rate.  The harness now also captures Windows working-set
+   high-water marks.  Fresh-process fastkg base runs measured OWL2EL-1/-2/-5
+   at 4.09/8.24/31.21 s with 488/592/1,186 MiB peak RSS, respectively, and
+   all had 0% fallback.  Matched pass timings were 110 ms versus 1.81 s
+   (hierarchy) and 114 ms versus 370 ms (atomic domain/range) on OWL2EL-1;
+   174 ms versus 2.59 s and 125 ms versus 711 ms on OWL2EL-2.  Three OWL2EL-1
+   native runs produced median hierarchy/domain-range kernels of 72.9/81.0 ms
+   (end-to-end wall-time standard deviations 93/301 ms).  Three matching
+   RDFLib runs gave medians of 1.36 s/366 ms (standard deviations 514/240 ms).
+   On OWL2EL-5, fastkg base/hierarchy/atomic end-to-end times were
+   31.2/31.3/32.4 s versus RDFLib's 59.3/87.4/77.0 s; the corresponding
+   hierarchy and atomic kernels were 526 ms versus 7.70 s and 432 ms versus
+   2.42 s.  Fresh-process base peak RSS was 1,186 MiB with fastkg versus
+   1,435 MiB with RDFLib at that scale.  Parity coverage remains part of the
+   Phase A smoke/CI matrix.
 
 **Acceptance gate:** demonstrate end-to-end speed and memory improvement over
 the RDFLib lowering baseline on multiple OWL2Bench scales, with parity tests
@@ -172,30 +258,240 @@ still enabled in CI/smoke mode.
 **Goal:** RDFLib is no longer required to compile the supported schema
 fragment.
 
-1. Extend fastkg exports or add a native schema view for OWL/RDFS triples,
-   lists, restrictions, property axioms, and annotations needed by the
-   supported compiler.
-2. Implement native collection/list traversal and schema maps: class/property
+**Measurement-driven design constraints:** Phase B shows that the native
+materialization kernels are no longer the limiting cost; boundary work is.
+Phase C must therefore use one combined fastkg parse and one stable global ID
+space for both `SchemaView` and `MutableABox`.  In particular, it must not
+parse the data once for the compatibility graph and again to attach the
+combined native store.  It should keep numeric payload arrays zero-copy through
+native schema compilation and lowering, decode RDF terms only for explicit
+debugging/compatibility paths, and replace Python vocabulary alignment rather
+than layering another adapter over it.  Every Phase C benchmark should split
+parser, schema extraction/compiler, ABox lowering, and KGraph construction.
+
+1. **Complete:** define a versioned `native_schema_v1` export from the same global fastkg
+   store as the ABox: stable role-aware node/property/class/datatype IDs,
+   COO/type/literal/provenance arrays, and indexed OWL/RDFS schema assertions.
+   It must include TBox-only vocabulary, preserve blank-node file scoping and
+   RDF 1.1 literal normalization, and make COO canonical rather than requiring
+   Python to re-expand CSR.  The C++ payload now supplies structural
+   `schema_edge_ids`/`schema_type_ids`, while `NativeRDFStore.native_schema_view()`
+   filters those rows by file provenance without remapping IDs.  Schema-only
+   properties retain empty CSR slots; OWL2EL-1 vocabulary coverage has no
+   missing schema property, class, or datatype relative to the current RDFLib
+   schema cache.
+2. **Complete:** implement native collection/list traversal and schema maps: class/property
    hierarchy, domains/ranges, inverses, chains, transitivity, reflexivity,
-   sameAs/HasKey metadata, and dependency closure inputs.
-3. Port the supported class-expression compiler behind a schema protocol so
-   RDFLib and native schema readers can be compared side by side.
+   sameAs/HasKey metadata, and dependency closure inputs.  `native_schema.py`
+   now builds these maps over global integer IDs from `native_schema_view()`;
+   `assert_native_schema_maps_parity()` matches its supported maps to the
+   RDFLib cache on the target-role toy and OWL2EL schema. Anonymous class
+   expression semantics and final dependency/DAG compilation are supplied by
+   C.4's native schema-reader path.
+3. **Complete:** export structural negative-property assertions as semantic
+   `source`/`property`/`target`/`file_id` integer records—not the synthetic DAG
+   helper predicate—and let lowering choose that helper only at its final
+   compatibility boundary.  `native_schema_v1` now provides aligned
+   `negative_assertion_*` arrays; normal fastkg lowering filters them by data
+   provenance and never graph-walks RDFLib's structural blank nodes.  The
+   RDFLib collector remains only as the legacy/no-provenance fallback.
+   Record-level and final native-ABox parity pass on the negative-assertion
+   toy fixture.
+4. **Complete:** port the supported class-expression compiler behind a
+   read-only schema-reader protocol so RDFLib and native schema readers can be
+   compared side by side.  `NativeSchemaReader` traverses indexed native
+   schema COO/type rows (including RDF lists) without constructing an RDFLib
+   graph, and `compile_native_class_to_dag()` reuses the established compiler
+   with that reader.  The parity harness compares full DAG node fields and
+   layers using a shared global mapping; union, inverse/property-chain
+   restriction, datatype/nominal, and qualified-cardinality toy cases pass.
+   This is intentionally a compatibility compiler that still decodes terms at
+   lookup boundaries; eliminating that work is C.5's direct payload path.
+5. **Complete:** make `fastkg_payload_to_native_abox()` consume the Phase C
+   payload directly and remove `_extend_native_abox_vocabulary()` from normal
+   combined fastkg lowering.  The production path now keeps the shared
+   store's mapping and global assertion IDs unchanged; vocabulary extension is
+   retained only for legacy/no-provenance sidecars and synthetic
+   negative-property helper predicates.  A direct-mapping-identity check and
+   combined-loader ABox parity pass on native fixtures.  Remaining
+   RDFLib-mutation fallbacks are explicit preprocessing feature gaps, not
+   vocabulary-alignment work.
+
+**Post-C measurement checkpoint (2026-09-17, one fresh-process run per
+profile):** matched `native_preprocessing_benchmark` runs preserve the Phase B
+benefit. On OWL2EL-1, fastkg/RDFLib end-to-end times were 4.24/10.32 s (base),
+4.66/12.97 s (hierarchy), and 4.89/10.57 s (atomic domain/range); the native
+hierarchy and atomic kernels were 71/66 ms versus RDFLib's 1.49 s/347 ms. On
+OWL2EL-2, fastkg base was 8.91 s and 609 MiB peak RSS versus RDFLib's 20.46 s
+and 703 MiB; hierarchy was 9.39 s and 609 MiB versus 27.13 s and 869 MiB,
+with kernels of 153 ms versus 2.91 s. These single-run figures are
+directional; retain the Phase B multi-run methodology for any performance
+claim intended to be stable across machines.
+
+**Phase status:** **complete.** The reusable
+`assert_phase_c_native_schema_acceptance()` matrix now verifies native schema
+maps and full constraint DAGs against RDFLib for OWL2Bench `Student`, punned
+`Football`, and `PGStudent`, plus final native-ABox/KGraph parity for a mixed
+schema-individual/data fixture. The production combined-store path also
+preserves mapping identity, so normal fastkg lowering performs no
+assertion-array reindexing. Its performance portion is supported by the
+checkpoint above.
 
 **Acceptance gate:** supported TBox compilation produces equivalent DAGs and
 schema maps from native and RDFLib inputs, including mixed schema/ABox files
-and punned identifiers.
+and punned identifiers; normal fastkg lowering performs no assertion-array
+remap or RDF-term decode/reintern loop.
 
 ### Phase D — Remove RDFLib from normal production execution
 
 **Goal:** a fastkg-only installation can execute supported TensorKG workflows.
 
-1. Make fastkg the default parser and native schema compiler for supported
-   syntaxes.
-2. Keep RDFLib as an optional validation/development dependency only.
-3. Define clear feature errors or optional compatibility plugins for RDFLib-only
-   constructs until native support exists.
-4. Update packaging, documentation, and CI to test both `fastkg-only` and
-   `fastkg + rdflib validation` environments.
+1. **Substantially complete:** make fastkg the default parser and native
+   schema compiler for supported syntaxes. `load_reasoning_dataset()` and the
+   public `TensorKG.load_files()` API now use `load_fastkg_combined_graphs()`
+   under `auto`/`fastkg`: schema and data are parsed once into one global
+   store, then exposed only as compatibility graph views. File-backed standard
+   DAG queries dispatch through `compile_dataset_class_to_dag()` to the native
+   schema reader. Explicit per-file syntax overrides and the remaining
+   benchmark/oracle compatibility loaders still use their RDFLib paths pending
+   D.2/D.3 cleanup. The public `TensorKG.load_files()` API now additionally
+   prefers the bounded graph-free route under its normal
+   `data_loader="auto"` / `rdf_compatibility="auto"` defaults for supported
+   `gpu-el-lite`, `gpu-el`, and `gpu-el-full` modes; callers retain the legacy
+   graph route with `rdf_compatibility="required"`, and auto safely falls back
+   when fastkg is unavailable.
+2. **In progress:** keep RDFLib as an optional validation/development
+   dependency only. `requirements-runtime.txt` now describes the core runtime
+   without RDFLib, while `requirements.txt`/`requirements-validation.txt`
+   preserve the existing compatibility and parity environment. The remaining
+   blocker is code-level: normal fastkg routing still materializes RDFLib
+   compatibility graphs and term objects. D.3 will turn unsupported routes
+   into explicit feature errors while that boundary is removed.
+3. **In progress:** define an explicit `rdf_compatibility` policy
+   (`auto`, `required`, or `forbid`) rather than introducing compatibility
+   plugins prematurely. `forbid` now raises `NativeRuntimeFeatureError` before
+   a file-backed fastkg workflow enters the remaining RDFLib graph layer; its
+   message identifies the operation and the validation environment needed.
+   The first bounded `forbid` capability is now implemented: combined fastkg
+   schema/data input with all graph-mutation preprocessing disabled lowers to
+   `KGraph` without constructing schema, data, or ontology compatibility
+   graphs, compiles supported class DAGs from the native store, and evaluates
+   explicitly supplied targets through `evaluate_native_runtime_targets()`.
+   `TensorKG.load_files(..., rdf_compatibility="forbid")` now exposes that
+   path publicly for explicit-target `admissibility` and
+   `scored_semantic_alignment` queries, and native schema type rows now power
+   its default named-class target discovery. Positive class and property
+   hierarchy closure, atomic and Horn-safe domain/range closure,
+   target-scoped role closure, schema-individual import closure,
+   reflexive-property closure, and explicit `owl:sameAs` closure are also
+   available in this route when explicitly requested:
+   `NativeSchemaMaps` supplies parser-global integer supertype/superproperty
+   atomic domain/range maps, and reflexive-property IDs directly to the mutable
+   ABox arrays, without a compatibility Graph or RDF-term-to-ID translation.
+   Atomic domain/range is property-indexed and excludes literal range objects;
+   when hierarchy is enabled it immediately re-closes the newly added type
+   rows. Horn-safe domain/range walks the indexed `NativeSchemaReader` to
+   extract the existing supported named-class consequences, then lowers those
+   consequences through the same global-ID array kernel; it creates no
+   compatibility graph. Target-scoped role closure derives its seed properties
+   from native DAG dependency reports at `run()` time, then applies the
+   existing integer/CSR inverse, subproperty, chain, and transitivity
+   saturation over the native reader's RBox view. Schema-individual import
+   starts from data-referenced `owl:NamedIndividual` IDs, follows aliases and
+   schema-individual links through the shared store, and adds only logical
+   assertion rows to the mutable ABox—never TBox/list structure. SameAs uses the
+   established native array/union-find closure with the parser-global
+   `owl:sameAs` property ID; it propagates positive types/edges over a component
+   and completes its directed equality edges after earlier positive passes.
+   Singleton `owl:oneOf` consequences also join a typed member with its nominal
+   in that same union-find pass, so ordinary positive assertions propagate to
+   the nominal without a compatibility graph.  Native schema extraction covers
+   direct declarations plus the established `C rdfs:subClassOf [ owl:oneOf
+   (a) ]` and either orientation of `owl:equivalentClass` forms.
+   HasKey-derived equality is also available through the same native pass:
+   complete multi-property value-set signatures use canonical literal IDs and
+   evolving union-find representatives for object values, iterating to a
+   fixpoint and respecting explicit `differentFrom`/`AllDifferent` pairs.
+   (Replicating an input `sameAs` edge may also yield its self edge, matching
+   the established compatibility closure.) Reflexive closure uses only nodes active in the logical ABox and
+   native literal metadata, so schema-only expression nodes never become
+   instance edges. `TensorKG(...,
+   native_materialize_hierarchy=True,
+   # Choose one domain/range policy:
+   native_materialize_atomic_domain_range=True,
+   # native_materialize_horn_safe_domain_range=True,
+   native_materialize_reflexive_properties=True,
+   native_materialize_sameas=True,
+   native_materialize_haskey_equality=True,
+   native_materialize_target_roles=True,
+   native_import_schema_individuals=True,
+   rdf_compatibility="forbid")` exposes the same bounded options publicly;
+   atomic and Horn-safe domain/range are mutually exclusive alternatives.
+   When those native pass switches are omitted, the graph-free API now inherits
+   the selected EL profile: `gpu-el-lite` leaves identity closure off,
+   `gpu-el` enables sameAs, and `gpu-el-full` enables sameAs plus HasKey.
+   Passing an explicit native switch remains an override.
+   Graph-free `stratified` mode now also runs the positive sufficient-condition
+   fixpoint for `gpu-el-lite`, `gpu-el`, and `gpu-el-full`: normalized
+   sufficient rules and DAGs are compiled from `NativeSchemaReader`, then
+   class rows are updated directly in the KGraph until stable.  Negative
+   verification/materialization is deliberately excluded from that bounded
+   route. Graph-free `filtered_admissibility` now also implements its positive
+   stage: native admissibility candidates are fed back as target type rows,
+   re-evaluated, and intersected to a necessary-condition fixpoint. Its
+   Native blocker recheck now covers the currently supported complete fragment
+   without a compatibility graph: named disjoint/complement blockers,
+   `differentFrom` against nominal requirements, functional data mismatches,
+   and structural negative-property assertion records emitted by fastkg.
+   The first native GPU-DL negative-type materialization wrapper also now
+   reuses the established closure compiler with a native schema reader and
+   native assertion records.  Fastkg-backed GPU-DL stratified execution now
+   selects that wrapper automatically while RDFLib/in-memory callers retain
+   the reference materializer. Its supported negative fixpoint now runs over
+   parser-global integer node/class IDs and KGraph tensor columns.
+   `NativeSchemaMaps` now precompiles its supported disjoint, complement,
+   atomic/contrapositive, intersection, and De Morgan rule sets as IDs, so
+   runtime closure does not instantiate a `NativeSchemaReader`; RDF terms are
+   retained only for final diagnostics. `native_schema_v2` additionally emits
+   normalized negative-type source/class/file records for structural negative
+   property assertions and anonymous complement type assertions; the runtime
+   filters these records by provenance without scanning ABox structure.
+   Native schema maps are cached per store/file-view selection across repeated
+   GPU-DL closures. Fastkg-backed GPU-DL stratified execution also routes its
+   supported negative-verification blocker stage through the native runtime
+   adapter, retaining the RDFLib blocker materializer only for fallback.
+   Its parity matrix covers contrapositive,
+   one-sided, disjoint-only, explicit negative-property, anonymous
+   `rdf:type`-complement, and De Morgan fixtures.  Multi-file fastkg payloads
+   canonicalize blank-node spellings consistently in both node and class
+   vocabularies, which is required to join an anonymous class used in a type
+   row to the structural expression that defines it.
+   Incomplete/disjunctive negative fragments conservatively emit no filtered
+   candidates, matching the existing completeness policy. Full negative-type
+   materialization and broader conflict reporting remain separate work.
+   The graph-free runtime smoke matrix compares public fastkg-only results to
+   the RDFLib runner for positive stratified sufficient closure, filtered
+   necessary-condition stabilization, and an explicitly enabled disjoint-class
+   blocker recheck; all three fixture-level result sets currently match.
+   Graph-free target evaluation also materializes the native schema dependency
+   closure directly into `KGraph.node_types` before its final query. This
+   preserves cases such as `A ⊓ ∃r.B` where `B` is an inferred named class,
+   including singleton nominal definitions. The loop compiles only
+   dependency-relevant named classes, applies tensor updates on the evaluator
+   device, and iterates to a bounded fixpoint. All other requested
+   passes/options fail explicitly. The Python mapping/term layer
+   still imports RDFLib, so this is a no-compatibility-*graph* milestone—not
+   yet a package-installable fastkg-only runtime. Expand the gate
+   feature-by-feature as native-only paths replace that term layer.
+4. **In progress:** update packaging, documentation, and CI. The
+   `native-runtime-smoke` workflow now runs the Phase C parity matrix in the
+   validation compatibility environment and separately verifies the bounded
+   no-compatibility-Graph runtime path. It also runs a genuinely
+   RDFLib-uninstalled `fastkg-parser-runtime` job that parses a fixture using
+   only `requirements-runtime.txt` and fastkg. A genuinely RDFLib-uninstalled
+   *TensorKG* job is intentionally deferred until D.2 removes RDFLib
+   term-layer imports; naming the current job `native-graph-free` prevents
+   overstating that coverage.
 
 **Acceptance gate:** benchmark, oracle, and API CLIs run supported gpu-el
 workloads without importing RDFLib at runtime.
@@ -229,6 +525,6 @@ first, then OWL2Bench, then timing/memory comparisons only after parity passes.
 
 ## Near-term next action
 
-Make the final vocabulary alignment conditional on the eventual native schema
-view, benchmark each native pass independently, and add reverse-CSR indexing
-only if inverse-heavy workloads show it is worthwhile.
+Complete multi-scale Phase B measurements, then build the shared native schema
+view in Phase C; add reverse-CSR indexing only if inverse-heavy workloads show
+it is worthwhile.

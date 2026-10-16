@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/disjoint-blocker#> .
+
+ex:alice a ex:Target, ex:Blocked .

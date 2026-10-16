@@ -1,0 +1,5 @@
+@prefix ex: <http://example.org/disjoint-blocker#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:Target a owl:Class ; owl:disjointWith ex:Blocked .
+ex:Blocked a owl:Class .

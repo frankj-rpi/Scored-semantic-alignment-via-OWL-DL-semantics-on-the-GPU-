@@ -519,6 +519,228 @@ def assert_owl2bench_native_lowering_matrix(
     return NativeLoweringMatrixReport(tuple(profiles), tuple(passed))
 
 
+def assert_native_schema_maps_parity(schema_paths) -> None:
+    """Compare the Phase C.2 ID schema maps with the RDFLib reference cache."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import build_native_schema_maps
+    from .ontology_parse import (
+        _collect_all_different_pairs,
+        _collect_has_key_axioms,
+        _collect_inverse_properties,
+        _collect_property_chains,
+        _collect_singleton_nominal_axiom_consequents,
+        _collect_transitive_properties,
+        build_reasoning_build_cache,
+        collect_property_expression_axioms,
+        load_rdflib_graph,
+    )
+
+    paths = list(schema_paths)
+    graph = load_rdflib_graph(paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files(paths))
+    native = build_native_schema_maps(store, schema_file_ids=range(len(paths)))
+    mapping = store.abox.mapping
+
+    def props(values):
+        return {mapping.prop_terms[key]: tuple(mapping.prop_terms[value] for value in vals) for key, vals in values.items()}
+
+    def classes(values):
+        return {mapping.class_terms[key]: tuple(mapping.class_terms[value] for value in vals) for key, vals in values.items()}
+
+    def expressions(values):
+        return {mapping.prop_terms[key]: tuple(mapping.node_terms[value] for value in vals) for key, vals in values.items()}
+
+    cache = build_reasoning_build_cache(graph)
+    expected_direct_classes: dict[Identifier, set[Identifier]] = defaultdict(set)
+    expected_direct_props: dict[URIRef, set[URIRef]] = defaultdict(set)
+    for child, _pred, parent in graph.triples((None, RDFS.subClassOf, None)):
+        expected_direct_classes[child].add(parent)
+    for child, _pred, parent in graph.triples((None, RDFS.subPropertyOf, None)):
+        if isinstance(child, URIRef) and isinstance(parent, URIRef):
+            expected_direct_props[child].add(parent)
+
+    if {key: set(value) for key, value in classes(native.direct_class_supers).items()} != expected_direct_classes:
+        raise AssertionError("native direct class hierarchy parity failed")
+    if {key: set(value) for key, value in props(native.direct_property_supers).items()} != expected_direct_props:
+        raise AssertionError("native direct property hierarchy parity failed")
+    expected_property_supers = {key: value for key, value in cache.subproperty_supers.items() if value}
+    if {key: set(value) for key, value in props(native.property_supers).items()} != expected_property_supers:
+        raise AssertionError("native transitive property hierarchy parity failed")
+
+    axioms = collect_property_expression_axioms(graph)
+    expected_domains = {prop: tuple(axiom.domain_expressions) for prop, axiom in axioms.items() if axiom.domain_expressions}
+    expected_ranges = {prop: tuple(axiom.range_expressions) for prop, axiom in axioms.items() if axiom.range_expressions}
+    if expressions(native.domain_expressions) != expected_domains:
+        raise AssertionError("native domain-expression parity failed")
+    if expressions(native.range_expressions) != expected_ranges:
+        raise AssertionError("native range-expression parity failed")
+
+    expected_inverses = _collect_inverse_properties(graph)
+    if {key: set(value) for key, value in props(native.inverses).items()} != expected_inverses:
+        raise AssertionError("native inverse-property parity failed")
+    expected_chains = _collect_property_chains(graph)
+    actual_chains = {
+        mapping.prop_terms[key]: [tuple(mapping.prop_terms[item] for item in chain) for chain in chains]
+        for key, chains in native.property_chains.items()
+    }
+    if actual_chains != expected_chains:
+        raise AssertionError("native property-chain parity failed")
+    if {mapping.prop_terms[item] for item in native.transitive_properties} != _collect_transitive_properties(graph):
+        raise AssertionError("native transitive-property parity failed")
+    expected_reflexive = {
+        prop for prop, _pred, _obj in graph.triples((None, RDF.type, OWL.ReflexiveProperty)) if isinstance(prop, URIRef)
+    }
+    if {mapping.prop_terms[item] for item in native.reflexive_properties} != expected_reflexive:
+        raise AssertionError("native reflexive-property parity failed")
+
+    expected_nominals = _collect_singleton_nominal_axiom_consequents(graph)
+    actual_nominals = {mapping.class_terms[key]: mapping.node_terms[value] for key, value in native.singleton_nominals.items()}
+    if actual_nominals != expected_nominals:
+        raise AssertionError("native singleton-nominal parity failed")
+    expected_keys = _collect_has_key_axioms(graph)
+    actual_keys = {mapping.class_terms[key]: tuple(mapping.prop_terms[value] for value in vals) for key, vals in native.has_key_axioms.items()}
+    if actual_keys != expected_keys:
+        raise AssertionError("native HasKey parity failed")
+    expected_sameas = {
+        (left, right) for left, _pred, right in graph.triples((None, OWL.sameAs, None))
+    }
+    actual_sameas = {
+        (mapping.node_terms[left], mapping.node_terms[right])
+        for left, right in native.explicit_sameas_pairs
+    }
+    if actual_sameas != expected_sameas:
+        raise AssertionError("native explicit sameAs parity failed")
+    expected_different = {tuple(sorted(pair, key=str)) for pair in _collect_all_different_pairs(graph)}
+    actual_different = {tuple(sorted((mapping.node_terms[left], mapping.node_terms[right]), key=str)) for left, right in native.all_different_pairs}
+    if actual_different != expected_different:
+        raise AssertionError("native AllDifferent parity failed")
+
+
+def assert_native_negative_property_records_parity(schema_paths, data_paths) -> None:
+    """Ensure fastkg semantic negative records match RDFLib structural decoding."""
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import _collect_negative_property_assertions, load_rdflib_graph
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    expected = _collect_negative_property_assertions(load_rdflib_graph(data_list))
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    mapping = store.abox.mapping
+    data_file_ids = set(range(len(schema_list), len(schema_list) + len(data_list)))
+    actual = {
+        (
+            mapping.node_terms[int(source)],
+            mapping.prop_terms[int(prop)],
+            mapping.node_terms[int(target)],
+        )
+        for source, prop, target, file_id in zip(
+            store.negative_assertion_sources,
+            store.negative_assertion_properties,
+            store.negative_assertion_targets,
+            store.negative_assertion_file_ids,
+        )
+        if int(file_id) in data_file_ids
+    }
+    if actual != expected:
+        raise AssertionError(
+            "native negative-property record parity failed: "
+            f"rdflib-only={len(expected - actual)}, native-only={len(actual - expected)}"
+        )
+
+
+def assert_native_class_expression_dag_parity(schema_paths, data_paths, target_classes) -> None:
+    """Compare the RDFLib and native-schema readers through one DAG compiler.
+
+    Both compilations intentionally share fastkg's global mapping: this makes
+    a mismatch in an actual constraint field observable, rather than hiding it
+    behind independently allocated vocabulary IDs.
+    """
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .ontology_parse import (
+        compile_class_to_dag,
+        compile_native_class_to_dag,
+        load_rdflib_graph,
+    )
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    reference_graph = load_rdflib_graph(schema_list)
+
+    def signature(dag):
+        return (
+            dag.root_idx,
+            tuple(tuple(layer) for layer in dag.layers),
+            tuple(
+                (
+                    node.ctype, node.class_idx, node.node_idx, node.datatype_idx,
+                    node.numeric_min, node.numeric_max, node.min_inclusive,
+                    node.max_inclusive, node.prop_idx, node.prop_direction,
+                    node.cardinality_target, node.cardinality_delta,
+                    node.cardinality_agg,
+                    tuple(node.child_indices or ()), node.intersection_agg,
+                    node.scale_factor,
+                )
+                for node in dag.nodes
+            ),
+        )
+
+    for target_class in target_classes:
+        expected = compile_class_to_dag(reference_graph, store.abox.mapping, target_class)
+        actual = compile_native_class_to_dag(
+            store,
+            target_class,
+            schema_file_ids=range(len(schema_list)),
+        )
+        if signature(actual) != signature(expected):
+            raise AssertionError(f"native class-expression DAG parity failed for {target_class!r}")
+
+
+def assert_phase_c_native_schema_acceptance(
+    schema_paths,
+    data_paths,
+    target_classes,
+    *,
+    mixed_schema_paths=(),
+    mixed_data_paths=(),
+) -> None:
+    """Run Phase C's native-schema acceptance checks at stable boundaries.
+
+    The primary inputs should include an ontology with punned terms among
+    ``target_classes``.  The optional mixed pair verifies that a schema file
+    containing explicit individuals can contribute its selected ABox closure
+    without disturbing the shared native vocabulary.
+    """
+    from .ontology_parse import load_reasoning_dataset
+
+    assert_native_schema_maps_parity(schema_paths)
+    assert_native_class_expression_dag_parity(schema_paths, data_paths, target_classes)
+
+    if mixed_schema_paths or mixed_data_paths:
+        if not mixed_schema_paths or not mixed_data_paths:
+            raise ValueError("mixed schema acceptance requires both schema and data paths")
+        options = dict(
+            schema_paths=list(mixed_schema_paths),
+            data_paths=list(mixed_data_paths),
+            materialize_hierarchy=False,
+            materialize_atomic_domain_range=False,
+            materialize_horn_safe_domain_range=False,
+            materialize_sameas=False,
+            materialize_haskey_equality=False,
+            materialize_reflexive_properties=False,
+            materialize_target_roles=False,
+        )
+        reference = load_reasoning_dataset(data_loader="rdflib", **options)
+        native = load_reasoning_dataset(data_loader="fastkg", **options)
+        if not native.preprocessing_timings.used_native_abox_lowering:
+            raise AssertionError(
+                "Phase C mixed-file native lowering fell back: "
+                + "; ".join(native.preprocessing_timings.native_abox_fallback_reasons)
+            )
+        assert_kgraph_lowering_parity(reference.native_abox, native.native_abox)
+
+
 def assert_combined_file_kgraph_lowering_parity(schema_paths, data_paths) -> None:
     """Check the production-aligned hierarchy path through final KGraph CSR lowering."""
     from fastkg import load_files

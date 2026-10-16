@@ -119,7 +119,7 @@ Why it matters:
 
 Examples of toy fixtures already in the repo include:
 
-- `data/toys/toy_sameas_native_*`
+- `data/toys/toy_sameas_nominal_*`
 - `data/toys/data_some_oneof_people_*`
 - `data/toys/functional_data_people_*`
 - `data/toys/toy_negative_assertion_*`

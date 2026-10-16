@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/schema-individual-closure#> .
+
+ex:aliceAlias ex:mentions ex:external .

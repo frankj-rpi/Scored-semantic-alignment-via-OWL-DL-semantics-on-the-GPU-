@@ -1,0 +1,7 @@
+@prefix ex: <http://example.org/sameas-nominal#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:anchor a owl:NamedIndividual .
+ex:alias a owl:NamedIndividual ; owl:sameAs ex:anchor .
+ex:bob a ex:Person ; ex:likes ex:alias .
+ex:carol a ex:Person ; ex:likes ex:anchor .

@@ -58,6 +58,7 @@ py::dict parsed_kg_to_python(ParsedKG kg) {
     }
 
     py::dict d;
+    d["payload_version"] = "native_schema_v2";
     d["num_nodes"] = kg.num_nodes;
     d["num_props"] = kg.num_props;
     d["num_classes"] = kg.num_classes;
@@ -76,6 +77,24 @@ py::dict parsed_kg_to_python(ParsedKG kg) {
         move_vector_to_numpy<int32_t>(std::move(kg.type_class_ids));
     d["type_file_ids"] =
         move_vector_to_numpy<int32_t>(std::move(kg.type_file_ids));
+    d["schema_edge_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.schema_edge_ids));
+    d["schema_type_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.schema_type_ids));
+    d["negative_assertion_sources"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_assertion_sources));
+    d["negative_assertion_properties"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_assertion_properties));
+    d["negative_assertion_targets"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_assertion_targets));
+    d["negative_assertion_file_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_assertion_file_ids));
+    d["negative_type_sources"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_type_sources));
+    d["negative_type_class_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_type_class_ids));
+    d["negative_type_file_ids"] =
+        move_vector_to_numpy<int32_t>(std::move(kg.negative_type_file_ids));
 
     d["literal_datatype_idx"] =
         move_vector_to_numpy<int32_t>(std::move(kg.literal_datatype_idx));

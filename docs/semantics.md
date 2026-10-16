@@ -323,9 +323,9 @@ How it is supported:
 
 Validation hooks:
 
-- `data/toys/toy_sameas_native_schema.ttl`
-- `data/toys/toy_sameas_native_data.ttl`
-- `src/test_gpu_dl_toys.py` case `toy_sameas_native`
+- `data/toys/toy_sameas_nominal_schema.ttl`
+- `data/toys/toy_sameas_nominal_data.ttl`
+- `src/test_gpu_dl_toys.py` case `toy_sameas_nominal`
 
 Why the table says `no` for `gpu-el-lite`:
 

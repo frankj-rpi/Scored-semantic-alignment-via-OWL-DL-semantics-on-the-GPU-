@@ -1,0 +1,63 @@
+name: Native runtime smoke
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  fastkg-parser-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Raptor2 build dependency
+        run: sudo apt-get update && sudo apt-get install -y libraptor2-dev pkg-config
+      - name: Install RDFLib-free parser environment
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-runtime.txt
+          python -m pip install -e fastkg
+      - name: Parse RDF without RDFLib
+        run: |
+          python -c "import importlib.util; assert importlib.util.find_spec('rdflib') is None"
+          python -c "from fastkg import load_file; payload = load_file('data/toys/toy_target_role_closure_data.ttl'); assert payload['num_nodes'] > 0 and payload['edge_src'].size > 0"
+
+  validation-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Raptor2 build dependency
+        run: sudo apt-get update && sudo apt-get install -y libraptor2-dev pkg-config
+      - name: Install validation environment
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-validation.txt
+          python -m pip install -e fastkg
+      - name: Validate native schema parity
+        run: python -m src.native_runtime_smoke --mode validation
+
+  native-graph-free:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Raptor2 build dependency
+        run: sudo apt-get update && sudo apt-get install -y libraptor2-dev pkg-config
+      - name: Install graph-free smoke environment
+        run: |
+          python -m pip install --upgrade pip
+          # RDFLib remains installed temporarily because the Python mapping
+          # layer still imports RDF term objects; this job proves that the
+          # production path creates no RDFLib Graph instances.
+          python -m pip install -r requirements-validation.txt
+          python -m pip install -e fastkg
+      - name: Exercise graph-free native runtime
+        run: python -m src.native_runtime_smoke --mode native-graph-free

@@ -82,9 +82,34 @@ TOY_CASES: tuple[ToyCase, ...] = (
         data="data/toys/toy_people_data.ttl",
     ),
     ToyCase(
-        name="toy_sameas_native",
-        schema="data/toys/toy_sameas_native_schema.ttl",
-        data="data/toys/toy_sameas_native_data.ttl",
+        name="toy_sameas_nominal",
+        schema="data/toys/toy_sameas_nominal_schema.ttl",
+        data="data/toys/toy_sameas_nominal_data.ttl",
+    ),
+    ToyCase(
+        name="toy_atomic_domain_range",
+        schema="data/toys/toy_atomic_domain_range_schema.ttl",
+        data="data/toys/toy_atomic_domain_range_data.ttl",
+    ),
+    ToyCase(
+        name="toy_singleton_nominal",
+        schema="data/toys/toy_singleton_nominal_schema.ttl",
+        data="data/toys/toy_singleton_nominal_data.ttl",
+    ),
+    ToyCase(
+        name="toy_haskey",
+        schema="data/toys/toy_haskey_schema.ttl",
+        data="data/toys/toy_haskey_data.ttl",
+    ),
+    ToyCase(
+        name="toy_subclass_saturation",
+        schema="data/toys/toy_subclass_saturation_schema.ttl",
+        data="data/toys/toy_subclass_saturation_data.ttl",
+    ),
+    ToyCase(
+        name="toy_target_role_closure",
+        schema="data/toys/toy_target_role_closure_schema.ttl",
+        data="data/toys/toy_target_role_closure_data.ttl",
     ),
     ToyCase(
         name="toy_cardinality_sameas_boundary",
@@ -579,7 +604,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    sameas_path = "data/toys/toy_sameas_native_data.ttl"
+    sameas_path = "data/toys/toy_sameas_nominal_data.ttl"
     rd_graph = load_rdflib_graph(sameas_path)
     expected = _copy_graph(rd_graph)
     _materialize_sameas_closure_in_place(expected, ontology_graph=expected, singleton_nominals={}, has_key_axioms={})

@@ -1,3 +1,0 @@
-@prefix ex: <http://example.org/schema-individual-native#> .
-
-ex:aliceAlias ex:mentions ex:external .

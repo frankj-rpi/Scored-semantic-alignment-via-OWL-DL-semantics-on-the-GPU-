@@ -132,6 +132,8 @@ class ReasoningDataset:
     preprocessing_timings: Optional["PreprocessingTimings"] = None
     sameas_canonical_map: Dict[Identifier, Identifier] = field(default_factory=dict)
     sameas_members_by_canonical: Dict[Identifier, Tuple[Identifier, ...]] = field(default_factory=dict)
+    native_schema_store: Optional[object] = None
+    native_schema_file_ids: Optional[Tuple[int, ...]] = None
 
 
 @dataclass
@@ -1025,6 +1027,8 @@ def _dataset_with_updated_native_types(
         preprocessing_timings=None,
         sameas_canonical_map=dataset.sameas_canonical_map,
         sameas_members_by_canonical=dataset.sameas_members_by_canonical,
+        native_schema_store=dataset.native_schema_store,
+        native_schema_file_ids=dataset.native_schema_file_ids,
     )
 
 
@@ -1074,6 +1078,8 @@ def _dataset_with_updated_native_type_indices(
         preprocessing_timings=None,
         sameas_canonical_map=dataset.sameas_canonical_map,
         sameas_members_by_canonical=dataset.sameas_members_by_canonical,
+        native_schema_store=dataset.native_schema_store,
+        native_schema_file_ids=dataset.native_schema_file_ids,
     )
 
 
@@ -2613,13 +2619,253 @@ def attach_fastkg_combined_native_sidecars(data_graph: Graph, *, schema_paths, d
     schema_list, data_list = _ensure_sequence(schema_paths), _ensure_sequence(data_paths)
     payload = load_files(schema_list + data_list)
     store = NativeRDFStore.from_fastkg_payload(payload)
+    _attach_fastkg_combined_store(
+        data_graph,
+        store=store,
+        schema_count=len(schema_list),
+        file_count=len(schema_list) + len(data_list),
+    )
+
+
+def _attach_fastkg_combined_store(
+    data_graph: Graph,
+    *,
+    store,
+    schema_count: int,
+    file_count: int,
+) -> None:
+    """Attach an already-parsed combined store without reparsing its files."""
     data_graph._fastkg_native_store = store
-    data_graph._fastkg_schema_file_ids = tuple(range(len(schema_list)))
-    data_graph._fastkg_data_file_ids = tuple(range(len(schema_list), len(schema_list) + len(data_list)))
+    data_graph._fastkg_schema_file_ids = tuple(range(schema_count))
+    data_graph._fastkg_data_file_ids = tuple(range(schema_count, file_count))
     native = store.abox
+    type_files, edge_files = store.type_file_ids, store.edge_file_ids
+    data_graph._fastkg_native_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=type_files >= schema_count, edge_mask=edge_files >= schema_count))
+    data_graph._fastkg_native_schema_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=type_files < schema_count, edge_mask=edge_files < schema_count))
+
+
+def load_fastkg_combined_graphs(schema_paths, data_paths) -> tuple[Graph, Graph]:
+    """Parse schema and data once with fastkg and expose compatibility views.
+
+    The returned graphs are solely for remaining RDFLib-compatible code.  Their
+    backing ``NativeRDFStore`` is parser-global and attached to the data graph,
+    allowing normal lowering and native schema compilation to retain stable
+    IDs without a second parser invocation.
+    """
+    from fastkg import load_files
+    from .fastkg_bridge import native_abox_to_rdflib_graph
+    from .native_rdf_store import NativeRDFStore
+
+    schema_list, data_list = _ensure_sequence(schema_paths), _ensure_sequence(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
     split = len(schema_list)
-    data_graph._fastkg_native_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=np.asarray(payload["type_file_ids"]) >= split, edge_mask=np.asarray(payload["edge_file_ids"]) >= split))
-    data_graph._fastkg_native_schema_abox = filter_native_abox_to_assertions(subset_native_abox(native, type_mask=np.asarray(payload["type_file_ids"]) < split, edge_mask=np.asarray(payload["edge_file_ids"]) < split))
+    native = store.abox
+    schema_abox = subset_native_abox(
+        native,
+        type_mask=store.type_file_ids < split,
+        edge_mask=store.edge_file_ids < split,
+    )
+    data_abox = subset_native_abox(
+        native,
+        type_mask=store.type_file_ids >= split,
+        edge_mask=store.edge_file_ids >= split,
+    )
+    schema_graph = native_abox_to_rdflib_graph(schema_abox)
+    data_graph = native_abox_to_rdflib_graph(data_abox)
+    _attach_fastkg_combined_store(
+        data_graph,
+        store=store,
+        schema_count=split,
+        file_count=len(schema_list) + len(data_list),
+    )
+    # Permit callers that compile the schema directly to discover the native
+    # reader, while leaving Graph-based callers source-compatible.
+    schema_graph._fastkg_native_store = store
+    schema_graph._fastkg_schema_file_ids = tuple(range(split))
+    return schema_graph, data_graph
+
+
+def _load_fastkg_native_runtime_dataset(
+    schema_paths=None,
+    data_paths=None,
+    *,
+    materialize_hierarchy: bool = False,
+    materialize_reflexive_properties: bool = False,
+    materialize_sameas: bool = False,
+    materialize_haskey_equality: bool = False,
+    materialize_atomic_domain_range: bool = False,
+    materialize_horn_safe_domain_range: bool = False,
+    import_schema_individuals: bool = False,
+    store=None,
+    schema_file_ids: Optional[Sequence[int]] = None,
+    data_file_ids: Optional[Sequence[int]] = None,
+    materialize_identity_axioms: bool = True,
+    materialize_singleton_nominals: Optional[bool] = None,
+    emit_equality_edges: bool = True,
+    canonicalize_identity_components: bool = False,
+    extra_schema_class_terms: Sequence[Identifier] = (),
+) -> ReasoningDataset:
+    """Lower the bounded fastkg-only baseline without materializing Graphs.
+
+    This is deliberately the first, narrow D.3 capability: one combined
+    parser store, raw individual ABox extraction, and KGraph construction.
+    Schema-driven mutation other than positive hierarchy/reflexive/domain-range
+    closure,
+    schema-individual imports, and query planning stay behind explicit
+    compatibility errors until their native replacements exist.
+    """
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+
+    if store is None:
+        schema_list, data_list = _ensure_sequence(schema_paths), _ensure_sequence(data_paths)
+        store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+        schema_file_ids = tuple(range(len(schema_list)))
+        data_file_ids = tuple(range(len(schema_list), len(schema_list) + len(data_list)))
+    elif schema_file_ids is None or data_file_ids is None:
+        raise ValueError("A supplied fastkg store requires schema and data file IDs.")
+    schema_file_ids = tuple(int(file_id) for file_id in schema_file_ids)
+    data_file_ids = tuple(int(file_id) for file_id in data_file_ids)
+    if materialize_singleton_nominals is None:
+        materialize_singleton_nominals = materialize_identity_axioms
+    timings = PreprocessingTimings(used_native_abox_lowering=True)
+    overlay = store.mutable_abox_view(file_ids=data_file_ids)
+    if import_schema_individuals:
+        t0 = perf_counter()
+        overlay.add_schema_individual_closure(schema_file_ids)
+        timings.schema_individual_import_elapsed_ms = (perf_counter() - t0) * 1000.0
+    native_abox = overlay.native_abox()
+    if extra_schema_class_terms:
+        # Normalized sufficient-rule compilation can name deterministic
+        # synthetic helper classes for supported anonymous expressions. They
+        # have no asserted type rows, but must live in the class vocabulary so
+        # their native DAG nodes can be compiled without a compatibility
+        # lowering pass or assertion-array remap.
+        native_abox = _extend_native_abox_vocabulary(
+            native_abox,
+            schema_property_terms=(),
+            schema_class_terms=extra_schema_class_terms,
+            schema_datatype_terms=(),
+        )
+    schema_maps = None
+    if materialize_atomic_domain_range and materialize_horn_safe_domain_range:
+        raise ValueError("Choose either atomic or Horn-safe domain/range materialization in graph-free mode.")
+    if (
+        materialize_hierarchy
+        or materialize_reflexive_properties
+        or materialize_atomic_domain_range
+        or materialize_horn_safe_domain_range
+        or materialize_sameas
+        or materialize_haskey_equality
+    ):
+        # The schema reader and the ABox share fastkg's global IDs.  Keep the
+        # graph-free mutations wholly numeric: no RDF term map or
+        # compatibility Graph is needed to apply either pass.
+        from .native_schema import build_native_schema_maps
+
+        schema_maps = build_native_schema_maps(
+            store,
+            schema_file_ids=schema_file_ids,
+        )
+    if materialize_hierarchy:
+        t0 = perf_counter()
+        native_abox = _materialize_native_abox_hierarchy_ids(
+            native_abox,
+            class_supers=schema_maps.class_supers,
+            property_supers=schema_maps.property_supers,
+        )
+        timings.native_abox_hierarchy_elapsed_ms = (perf_counter() - t0) * 1000.0
+    if materialize_reflexive_properties:
+        t0 = perf_counter()
+        native_abox = _materialize_native_abox_reflexive_ids(
+            native_abox,
+            property_ids=schema_maps.reflexive_properties,
+        )
+        timings.native_abox_reflexive_elapsed_ms = (perf_counter() - t0) * 1000.0
+    if materialize_atomic_domain_range or materialize_horn_safe_domain_range:
+        t0 = perf_counter()
+        if materialize_horn_safe_domain_range:
+            domains, ranges = _native_horn_safe_domain_range_ids(
+                store,
+                schema_file_ids=schema_file_ids,
+            )
+        else:
+            domains, ranges = schema_maps.atomic_domains, schema_maps.atomic_ranges
+        native_abox = _materialize_native_abox_domain_range_ids(
+            native_abox,
+            domains=domains,
+            ranges=ranges,
+        )
+        # Domain/range only adds type rows. Re-run the class part of hierarchy
+        # so its new types receive the same closure as source assertions;
+        # property edges are unchanged and need no second propagation.
+        if materialize_hierarchy:
+            native_abox = _materialize_native_abox_hierarchy_ids(
+                native_abox,
+                class_supers=schema_maps.class_supers,
+                property_supers={},
+            )
+        elapsed_ms = (perf_counter() - t0) * 1000.0
+        if materialize_horn_safe_domain_range:
+            timings.horn_safe_domain_range_elapsed_ms = elapsed_ms
+        else:
+            timings.native_abox_domain_range_elapsed_ms = elapsed_ms
+    if materialize_sameas or materialize_haskey_equality:
+        # Preserve the established native pass order: sameAs closes the ABox
+        # after other positive mutations so aliases receive every consequence
+        # already materialized for their component peers.
+        singleton_nominals = (
+            schema_maps.singleton_nominals
+            if materialize_sameas and materialize_singleton_nominals
+            else {}
+        )
+        has_key_axioms = (
+            schema_maps.has_key_axioms
+            if materialize_haskey_equality and materialize_identity_axioms
+            else {}
+        )
+        if (
+            materialize_sameas or singleton_nominals or has_key_axioms
+        ) and OWL.sameAs not in native_abox.mapping.prop_to_idx:
+            native_abox = _extend_native_abox_vocabulary(
+                native_abox,
+                schema_property_terms=(),
+                schema_class_terms=(),
+                schema_datatype_terms=(),
+                extra_property_terms=(OWL.sameAs,),
+            )
+        same_as_id = native_abox.mapping.prop_to_idx.get(OWL.sameAs)
+        if same_as_id is not None:
+            t0 = perf_counter()
+            native_abox = _materialize_native_abox_sameas_ids(
+                native_abox,
+                sameas_property_id=same_as_id,
+                singleton_nominals=singleton_nominals,
+                has_key_axioms=has_key_axioms,
+                all_different_pairs=schema_maps.all_different_pairs,
+                # The reference HasKey closure starts from asserted sameAs
+                # components as well.  Do the same whenever either identity
+                # rule is requested, even if the caller did not separately
+                # ask to expose an explicit-sameAs-only pass.
+                materialize_explicit_sameas=(materialize_sameas or materialize_haskey_equality),
+                emit_equality_edges=emit_equality_edges,
+                canonicalize_components=canonicalize_identity_components,
+            )
+            timings.sameas_elapsed_ms = (perf_counter() - t0) * 1000.0
+    t0 = perf_counter()
+    kg = native_abox_to_kgraph(native_abox, preprocessing_timings=timings)
+    timings.kgraph_build_elapsed_ms = (perf_counter() - t0) * 1000.0
+    return ReasoningDataset(
+        schema_graph=None,  # type: ignore[arg-type]
+        data_graph=None,  # type: ignore[arg-type]
+        ontology_graph=None,  # type: ignore[arg-type]
+        kg=kg,
+        mapping=native_abox.mapping,
+        native_abox=native_abox,
+        preprocessing_timings=timings,
+        native_schema_store=store,
+        native_schema_file_ids=schema_file_ids,
+    )
 
 
 def attach_fastkg_native_store_if_available(
@@ -5532,84 +5778,100 @@ def materialize_native_target_role_closure(
         prop_ids[conclusion]: [tuple(prop_ids[prop] for prop in chain) for chain in paths if all(prop in prop_ids for prop in chain)]
         for conclusion, paths in chains.items() if conclusion in prop_ids
     }
-    active_props = set(prop_ids.values())
+    active_props = tuple(sorted(set(prop_ids.values())))
     literal_nodes = np.fromiter(
         (isinstance(term, Literal) for term in mapping.node_terms), dtype=bool, count=len(mapping.node_terms)
     )
-    known: dict[int, set[tuple[int, int]]] = {prop: set() for prop in active_props}
-    for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
-        src, prop, dst = int(src), int(prop), int(dst)
-        if prop in known and not literal_nodes[dst]:
-            known[prop].add((src, dst))
-    delta = {prop: set(rows) for prop, rows in known.items()}
+    empty_pairs = np.empty((0, 2), dtype=np.int32)
 
-    def csr(rows: set[tuple[int, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def unique_pairs(rows: np.ndarray) -> np.ndarray:
+        return np.unique(rows.astype(np.int32, copy=False), axis=0) if rows.size else empty_pairs
+
+    known: dict[int, np.ndarray] = {}
+    for prop in active_props:
+        mask = (native_abox.edge_prop == prop) & ~literal_nodes[native_abox.edge_dst]
+        known[prop] = unique_pairs(np.column_stack((native_abox.edge_src[mask], native_abox.edge_dst[mask])))
+    delta = {prop: rows.copy() for prop, rows in known.items()}
+
+    def csr(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Build a compact source -> targets CSR index for one property."""
-        if not rows:
+        if not rows.size:
             return (
                 np.empty((0,), dtype=np.int32),
                 np.empty((0,), dtype=np.int32),
                 np.zeros(len(mapping.node_terms) + 1, dtype=np.int64),
             )
-        values = np.asarray(sorted(rows), dtype=np.int32)
+        values = unique_pairs(rows)
         sources, targets = values[:, 0], values[:, 1]
         counts = np.bincount(sources, minlength=len(mapping.node_terms))
         return sources, targets, np.concatenate((np.asarray([0], dtype=np.int64), np.cumsum(counts, dtype=np.int64)))
 
-    def compose(indexes: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> set[tuple[int, int]]:
+    def compose(indexes: Sequence[tuple[np.ndarray, np.ndarray, np.ndarray]]) -> np.ndarray:
         if not indexes:
-            return set()
+            return empty_pairs
         first_src, first_dst, _first_ptr = indexes[0]
-        pairs = set(zip(map(int, first_src), map(int, first_dst)))
+        pairs = np.column_stack((first_src, first_dst))
         for _sources, targets, indptr in indexes[1:]:
-            pairs = {
-                (start, int(dst))
+            parts = [
+                np.column_stack((np.full(indptr[mid + 1] - indptr[mid], start, dtype=np.int32), targets[indptr[mid]:indptr[mid + 1]]))
                 for start, mid in pairs
-                for dst in targets[indptr[mid]:indptr[mid + 1]]
-            }
-            if not pairs:
+                if indptr[mid + 1] > indptr[mid]
+            ]
+            pairs = unique_pairs(np.concatenate(parts, axis=0)) if parts else empty_pairs
+            if not pairs.size:
                 break
         return pairs
 
-    additions_to_abox: set[tuple[int, int, int]] = set()
+    addition_batches: list[np.ndarray] = []
+    # A property's full CSR only changes when that property's previous delta
+    # was accepted.  Retain unchanged indexes across semi-naive rounds rather
+    # than rebuilding every relevant property on every iteration.
+    known_forward_cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     for _iteration in range(20):
-        if not any(delta.values()):
+        if not any(rows.size for rows in delta.values()):
             break
         # These property-major CSR indexes are the join substrate for this
         # iteration.  Delta CSR keeps chain evaluation semi-naive rather than
         # recomputing fully-known joins on every round.
-        known_forward = {prop: csr(rows) for prop, rows in known.items() if rows}
-        delta_forward = {prop: csr(rows) for prop, rows in delta.items() if rows}
-        candidates: dict[int, set[tuple[int, int]]] = {prop: set() for prop in active_props}
+        for prop, rows in known.items():
+            if rows.size and (prop not in known_forward_cache or delta[prop].size):
+                known_forward_cache[prop] = csr(rows)
+        known_forward = known_forward_cache
+        delta_forward = {prop: csr(rows) for prop, rows in delta.items() if rows.size}
+        candidates: dict[int, list[np.ndarray]] = {prop: [] for prop in active_props}
         for child, parents in supers_idx.items():
             for parent in parents:
-                candidates[parent].update(delta.get(child, ()))
+                candidates[parent].append(delta.get(child, empty_pairs))
         for prop, inverse_props in inverses_idx.items():
-            reversed_rows = {(dst, src) for src, dst in delta.get(prop, ())}
+            reversed_rows = delta.get(prop, empty_pairs)[:, ::-1]
             for inverse_prop in inverse_props:
-                candidates[inverse_prop].update(reversed_rows)
+                candidates[inverse_prop].append(reversed_rows)
         for conclusion, paths in chains_idx.items():
             for chain in paths:
                 for changed_idx, changed_prop in enumerate(chain):
-                    if not delta.get(changed_prop):
+                    if not delta.get(changed_prop, empty_pairs).size:
                         continue
                     indexes = [
                         (delta_forward if index == changed_idx else known_forward).get(prop)
                         for index, prop in enumerate(chain)
                     ]
                     if all(index is not None and index[1].size for index in indexes):
-                        candidates[conclusion].update(compose(indexes))
-        next_delta = {prop: set() for prop in active_props}
-        for prop, rows in candidates.items():
-            fresh = rows - known[prop]
-            if fresh:
-                known[prop].update(fresh)
+                        candidates[conclusion].append(compose(indexes))
+        next_delta = {prop: empty_pairs for prop in active_props}
+        for prop, batches in candidates.items():
+            candidate_rows = unique_pairs(np.concatenate([rows for rows in batches if rows.size], axis=0)) if any(rows.size for rows in batches) else empty_pairs
+            known_codes = known[prop][:, 0].astype(np.int64) * len(mapping.node_terms) + known[prop][:, 1] if known[prop].size else np.empty((0,), dtype=np.int64)
+            candidate_codes = candidate_rows[:, 0].astype(np.int64) * len(mapping.node_terms) + candidate_rows[:, 1] if candidate_rows.size else np.empty((0,), dtype=np.int64)
+            fresh_codes = np.setdiff1d(candidate_codes, known_codes, assume_unique=False)
+            if fresh_codes.size:
+                fresh = np.column_stack((fresh_codes // len(mapping.node_terms), fresh_codes % len(mapping.node_terms))).astype(np.int32)
+                known[prop] = unique_pairs(np.concatenate((known[prop], fresh), axis=0))
                 next_delta[prop] = fresh
-                additions_to_abox.update((src, prop, dst) for src, dst in fresh)
+                addition_batches.append(np.column_stack((fresh[:, 0], np.full(fresh.shape[0], prop, dtype=np.int32), fresh[:, 1])))
         delta = next_delta
-    if additions_to_abox:
+    if addition_batches:
         base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
-        extra = np.asarray(sorted(additions_to_abox), dtype=np.int32)
+        extra = np.concatenate(addition_batches, axis=0)
         edges = np.unique(np.concatenate((base, extra), axis=0), axis=0)
         native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst = edges[:, 0], edges[:, 1], edges[:, 2]
     return tuple(relevant)
@@ -6310,6 +6572,65 @@ def _add_native_negative_property_helpers(
     )
 
 
+def _add_native_negative_property_helpers_from_records(
+    native_abox: NativeABox,
+    native_store,
+    *,
+    file_ids: Sequence[int] | None,
+    include_literals: bool,
+) -> NativeABox:
+    """Create DAG helper edges from fastkg semantic negative-assertion IDs.
+
+    The parser exports ordinary source/property/target records; this is the
+    sole compatibility boundary that chooses TensorKG's helper-predicate
+    spelling.  No RDFLib graph walk or structural blank-node decoding occurs.
+    """
+    records = np.column_stack((
+        native_store.negative_assertion_sources,
+        native_store.negative_assertion_properties,
+        native_store.negative_assertion_targets,
+    ))
+    if file_ids is not None and records.size:
+        records = records[np.isin(native_store.negative_assertion_file_ids, np.asarray(tuple(file_ids), dtype=np.int32))]
+    if not records.size:
+        return native_abox
+    mapping = native_abox.mapping
+    helper_props = [
+        _negative_property_helper_term(mapping.prop_terms[int(prop)])
+        for _source, prop, _target in records
+    ]
+    native_abox = _extend_native_abox_vocabulary(
+        native_abox,
+        schema_property_terms=(),
+        schema_class_terms=(),
+        schema_datatype_terms=(),
+        extra_property_terms=helper_props,
+    )
+    mapping = native_abox.mapping
+    rows: list[tuple[int, int, int]] = []
+    for source, prop, target in records:
+        source, prop, target = int(source), int(prop), int(target)
+        if not include_literals and isinstance(mapping.node_terms[target], Literal):
+            continue
+        helper = _negative_property_helper_term(mapping.prop_terms[prop])
+        helper_idx = mapping.prop_to_idx.get(helper)
+        if helper_idx is None:
+            raise KeyError("fastkg negative-property helper is absent from the native vocabulary")
+        rows.append((source, helper_idx, target))
+    if not rows:
+        return native_abox
+    base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
+    edges = np.unique(np.concatenate((base, np.asarray(rows, dtype=np.int32)), axis=0), axis=0)
+    return NativeABox(
+        mapping=mapping,
+        type_src=native_abox.type_src,
+        type_cls=native_abox.type_cls,
+        edge_src=edges[:, 0], edge_prop=edges[:, 1], edge_dst=edges[:, 2],
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
 def _materialize_native_abox_hierarchy(
     native_abox: NativeABox,
     *,
@@ -6381,6 +6702,58 @@ def _materialize_native_abox_hierarchy(
     )
 
 
+def _materialize_native_abox_hierarchy_ids(
+    native_abox: NativeABox,
+    *,
+    class_supers: Dict[int, Tuple[int, ...]],
+    property_supers: Dict[int, Tuple[int, ...]],
+) -> NativeABox:
+    """Apply the positive hierarchy closure with fastkg's shared IDs only.
+
+    Unlike ``_materialize_native_abox_hierarchy``, this accepts the native
+    schema reader's integer maps directly.  It is the graph-free runtime
+    implementation: the store's ABox and schema use one vocabulary, so there
+    is no term decoding, mapping lookup, or RDFLib graph mutation at this
+    boundary.
+    """
+    type_parts = [np.column_stack((native_abox.type_src, native_abox.type_cls))]
+    for cls, supers in class_supers.items():
+        sources = native_abox.type_src[native_abox.type_cls == int(cls)]
+        if not sources.size:
+            continue
+        for super_cls in supers:
+            type_parts.append(
+                np.column_stack((sources, np.full(sources.size, int(super_cls), dtype=np.int64)))
+            )
+    types = np.unique(np.concatenate(type_parts, axis=0), axis=0)
+
+    edge_parts = [np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))]
+    for prop, supers in property_supers.items():
+        mask = native_abox.edge_prop == int(prop)
+        if not np.any(mask):
+            continue
+        for super_prop in supers:
+            edge_parts.append(
+                np.column_stack((
+                    native_abox.edge_src[mask],
+                    np.full(int(mask.sum()), int(super_prop), dtype=np.int32),
+                    native_abox.edge_dst[mask],
+                ))
+            )
+    edges = np.unique(np.concatenate(edge_parts, axis=0), axis=0)
+
+    return NativeABox(
+        mapping=native_abox.mapping,
+        type_src=types[:, 0].astype(np.int64, copy=False),
+        type_cls=types[:, 1].astype(np.int64, copy=False),
+        edge_src=edges[:, 0].astype(np.int32, copy=False),
+        edge_prop=edges[:, 1].astype(np.int32, copy=False),
+        edge_dst=edges[:, 2].astype(np.int32, copy=False),
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
 def _materialize_native_abox_domain_range(
     native_abox: NativeABox,
     *,
@@ -6401,10 +6774,17 @@ def _materialize_native_abox_domain_range(
         (isinstance(term, Literal) for term in mapping.node_terms), dtype=bool, count=len(mapping.node_terms)
     )
     additions: list[np.ndarray] = []
+    # Build one property-major index instead of scanning every edge once for
+    # each domain/range predicate.  The resulting slices are also stable for
+    # the paired domain and range lookups of a property.
+    edge_order = np.argsort(native_abox.edge_prop, kind="stable")
+    ordered_props = native_abox.edge_prop[edge_order]
     for prop in set(domain_ids) | set(range_ids):
-        rows = native_abox.edge_prop == prop
-        if not rows.any():
+        start = int(np.searchsorted(ordered_props, prop, side="left"))
+        end = int(np.searchsorted(ordered_props, prop, side="right"))
+        if start == end:
             continue
+        rows = edge_order[start:end]
         if prop in domain_ids:
             subjects = native_abox.edge_src[rows]
             for cls in domain_ids[prop]:
@@ -6426,6 +6806,91 @@ def _materialize_native_abox_domain_range(
         literal_datatype_idx=native_abox.literal_datatype_idx,
         literal_numeric_value=native_abox.literal_numeric_value,
     )
+
+
+def _materialize_native_abox_domain_range_ids(
+    native_abox: NativeABox,
+    *,
+    domains: Dict[int, Tuple[int, ...]],
+    ranges: Dict[int, Tuple[int, ...]],
+) -> NativeABox:
+    """Apply atomic domain/range rules over parser-global integer IDs only."""
+    if not domains and not ranges:
+        return native_abox
+    literal_nodes = native_abox.literal_datatype_idx.detach().cpu().numpy() >= 0
+    additions: list[np.ndarray] = []
+    edge_order = np.argsort(native_abox.edge_prop, kind="stable")
+    ordered_props = native_abox.edge_prop[edge_order]
+    for prop in set(domains) | set(ranges):
+        start = int(np.searchsorted(ordered_props, int(prop), side="left"))
+        end = int(np.searchsorted(ordered_props, int(prop), side="right"))
+        if start == end:
+            continue
+        rows = edge_order[start:end]
+        for class_id in domains.get(prop, ()):
+            subjects = native_abox.edge_src[rows]
+            additions.append(
+                np.column_stack((subjects, np.full(subjects.size, int(class_id), dtype=np.int64)))
+            )
+        objects = native_abox.edge_dst[rows]
+        nonliteral_objects = objects[~literal_nodes[objects]]
+        for class_id in ranges.get(prop, ()):
+            additions.append(
+                np.column_stack((
+                    nonliteral_objects,
+                    np.full(nonliteral_objects.size, int(class_id), dtype=np.int64),
+                ))
+            )
+    if not additions:
+        return native_abox
+    base = np.column_stack((native_abox.type_src, native_abox.type_cls))
+    types = np.unique(np.concatenate((base, *additions), axis=0), axis=0)
+    return NativeABox(
+        mapping=native_abox.mapping,
+        type_src=types[:, 0].astype(np.int64, copy=False),
+        type_cls=types[:, 1].astype(np.int64, copy=False),
+        edge_src=native_abox.edge_src,
+        edge_prop=native_abox.edge_prop,
+        edge_dst=native_abox.edge_dst,
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
+def _native_horn_safe_domain_range_ids(
+    store,
+    *,
+    schema_file_ids: Sequence[int],
+) -> tuple[Dict[int, Tuple[int, ...]], Dict[int, Tuple[int, ...]]]:
+    """Compile Horn-safe property consequences from the native schema reader.
+
+    The structural walk is performed by ``NativeSchemaReader`` over fastkg's
+    indexed schema rows.  This small bridge only turns the resulting supported
+    named class/property terms into their already-existing global IDs; it does
+    not construct a compatibility graph or re-intern vocabulary.
+    """
+    from .native_schema import native_schema_reader
+
+    reader = native_schema_reader(store, schema_file_ids=schema_file_ids)
+    property_axioms = collect_property_expression_axioms(reader)
+    domain_terms, range_terms = _collect_horn_safe_property_consequents(
+        reader,
+        property_axioms=property_axioms,
+    )
+    mapping = store.abox.mapping
+
+    def as_ids(consequents: Dict[URIRef, Tuple[URIRef, ...]]) -> Dict[int, Tuple[int, ...]]:
+        return {
+            mapping.prop_to_idx[prop]: tuple(
+                mapping.class_to_idx[class_term]
+                for class_term in classes
+                if class_term in mapping.class_to_idx
+            )
+            for prop, classes in consequents.items()
+            if prop in mapping.prop_to_idx
+        }
+
+    return as_ids(domain_terms), as_ids(range_terms)
 
 
 def _materialize_native_abox_reflexive(native_abox: NativeABox, properties: Iterable[URIRef]) -> NativeABox:
@@ -6455,27 +6920,204 @@ def _materialize_native_abox_reflexive(native_abox: NativeABox, properties: Iter
     )
 
 
+def _materialize_native_abox_reflexive_ids(
+    native_abox: NativeABox,
+    *,
+    property_ids: Sequence[int],
+) -> NativeABox:
+    """Materialize reflexive object-property edges using numeric store IDs.
+
+    Only nodes occurring in the current logical ABox participate.  This is
+    important for the combined store: schema-only expression nodes share its
+    vocabulary but must not leak into the instance graph.  Literal membership
+    is read from the native literal feature tensor, rather than inspecting RDF
+    term objects.
+    """
+    props = np.asarray(tuple(sorted(set(map(int, property_ids)))), dtype=np.int32)
+    if not props.size:
+        return native_abox
+    active_parts = [native_abox.type_src.astype(np.int64, copy=False)]
+    if native_abox.edge_src.size:
+        active_parts.extend((
+            native_abox.edge_src.astype(np.int64, copy=False),
+            native_abox.edge_dst.astype(np.int64, copy=False),
+        ))
+    active_nodes = np.unique(np.concatenate(active_parts)) if active_parts else np.empty((0,), dtype=np.int64)
+    if not active_nodes.size:
+        return native_abox
+    literal_mask = native_abox.literal_datatype_idx.detach().cpu().numpy() >= 0
+    nodes = active_nodes[~literal_mask[active_nodes]].astype(np.int32, copy=False)
+    if not nodes.size:
+        return native_abox
+    additions = [
+        np.column_stack((nodes, np.full(nodes.size, prop, dtype=np.int32), nodes))
+        for prop in props
+    ]
+    base = np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))
+    edges = np.unique(np.concatenate((base, *additions), axis=0), axis=0)
+    return NativeABox(
+        mapping=native_abox.mapping,
+        type_src=native_abox.type_src,
+        type_cls=native_abox.type_cls,
+        edge_src=edges[:, 0].astype(np.int32, copy=False),
+        edge_prop=edges[:, 1].astype(np.int32, copy=False),
+        edge_dst=edges[:, 2].astype(np.int32, copy=False),
+        literal_datatype_idx=native_abox.literal_datatype_idx,
+        literal_numeric_value=native_abox.literal_numeric_value,
+    )
+
+
 def _materialize_native_abox_sameas(native_abox: NativeABox) -> NativeABox:
     """ID-only sameAs component saturation for the native lowering path."""
     same_as = native_abox.mapping.prop_to_idx.get(OWL.sameAs)
     if same_as is None:
         return native_abox
+    return _materialize_native_abox_sameas_ids(
+        native_abox,
+        sameas_property_id=same_as,
+    )
+
+
+def _materialize_native_abox_sameas_ids(
+    native_abox: NativeABox,
+    *,
+    sameas_property_id: int,
+    singleton_nominals: Optional[Dict[int, int]] = None,
+    has_key_axioms: Optional[Dict[int, tuple[int, ...]]] = None,
+    all_different_pairs: Sequence[tuple[int, int]] = (),
+    materialize_explicit_sameas: bool = True,
+    emit_equality_edges: bool = True,
+    canonicalize_components: bool = False,
+) -> NativeABox:
+    """Saturate explicit sameAs components using a parser-global property ID.
+
+    The graph-free path supplies ``sameas_property_id`` from its combined
+    fastkg vocabulary.  This function consequently never needs an RDF term or
+    graph walk: union-find, type propagation, edge replication, and equality
+    completion all operate on the existing native arrays.
+    """
+    same_as = int(sameas_property_id)
     parent = np.arange(len(native_abox.mapping.node_terms), dtype=np.int64)
     def find(node: int) -> int:
         while parent[node] != node:
             parent[node] = parent[parent[node]]
             node = int(parent[node])
         return node
-    for src, dst in zip(native_abox.edge_src[native_abox.edge_prop == same_as], native_abox.edge_dst[native_abox.edge_prop == same_as]):
-        left, right = find(int(src)), find(int(dst))
+    if materialize_explicit_sameas:
+        for src, dst in zip(native_abox.edge_src[native_abox.edge_prop == same_as], native_abox.edge_dst[native_abox.edge_prop == same_as]):
+            left, right = find(int(src)), find(int(dst))
+            if left != right:
+                parent[max(left, right)] = min(left, right)
+    for src, cls in zip(native_abox.type_src, native_abox.type_cls):
+        nominal = (singleton_nominals or {}).get(int(cls))
+        if nominal is None:
+            continue
+        left, right = find(int(src)), find(int(nominal))
         if left != right:
             parent[max(left, right)] = min(left, right)
+    # HasKey signatures require every key property to be present.  Literal
+    # node IDs are canonical RDF literal identities; object node IDs compare
+    # through the evolving equality representative, so object-valued keys run
+    # to a small fixpoint just like the reference preprocessor.
+    if has_key_axioms:
+        values: dict[tuple[int, int], set[int]] = {}
+        for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
+            values.setdefault((int(src), int(prop)), set()).add(int(dst))
+        members_by_class: dict[int, list[int]] = {}
+        for src, cls in zip(native_abox.type_src, native_abox.type_cls):
+            if int(cls) in has_key_axioms:
+                members_by_class.setdefault(int(cls), []).append(int(src))
+        blocked_pairs = {tuple(sorted((int(left), int(right)))) for left, right in all_different_pairs}
+        different_from = native_abox.mapping.prop_to_idx.get(OWL.differentFrom)
+        if different_from is not None:
+            blocked_pairs.update(
+                tuple(sorted((int(src), int(dst))))
+                for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst)
+                if int(prop) == different_from
+            )
+        literal_nodes = native_abox.literal_datatype_idx >= 0
+        changed = True
+        while changed:
+            changed = False
+            for cls, key_props in has_key_axioms.items():
+                members = sorted(set(members_by_class.get(int(cls), ())))
+                if len(members) < 2:
+                    continue
+                signatures: dict[tuple[tuple[int, tuple[tuple[int, int], ...]], ...], list[int]] = {}
+                for subj in members:
+                    signature: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+                    complete = True
+                    for prop in key_props:
+                        raw_values = values.get((subj, int(prop)), set())
+                        if not raw_values:
+                            complete = False
+                            break
+                        normalized = tuple(sorted({
+                            (0, value) if bool(literal_nodes[value]) else (1, find(value))
+                            for value in raw_values
+                        }))
+                        signature.append((int(prop), normalized))
+                    if complete:
+                        signatures.setdefault(tuple(signature), []).append(subj)
+                for grouped in signatures.values():
+                    representative = grouped[0]
+                    for other in grouped[1:]:
+                        if tuple(sorted((representative, other))) in blocked_pairs:
+                            continue
+                        left, right = find(representative), find(other)
+                        if left != right:
+                            parent[max(left, right)] = min(left, right)
+                            changed = True
     groups: dict[int, np.ndarray] = {}
     for node in range(parent.size):
         root = find(node)
         groups.setdefault(root, []).append(node)
     groups = {root: np.asarray(nodes, dtype=np.int32) for root, nodes in groups.items()}
-    member_group = {int(node): members for members in groups.values() for node in members}
+    if canonicalize_components:
+        # Compatibility GPU-DL treats HasKey equality as a canonical rewrite:
+        # each component's facts belong to its stable RDF-term representative,
+        # rather than remaining duplicated across every member.  Preserve the
+        # parser-global IDs and select that representative deterministically
+        # without constructing RDF terms or a compatibility Graph.
+        canonical_nodes = np.arange(parent.size, dtype=np.int32)
+        for members in groups.values():
+            if members.size > 1:
+                representative = min(
+                    members.tolist(),
+                    key=lambda node: _term_sort_key(native_abox.mapping.node_terms[node]),
+                )
+                canonical_nodes[members] = representative
+        types = np.unique(
+            np.column_stack((canonical_nodes[native_abox.type_src], native_abox.type_cls)),
+            axis=0,
+        )
+        edges = np.unique(
+            np.column_stack((
+                canonical_nodes[native_abox.edge_src],
+                native_abox.edge_prop,
+                canonical_nodes[native_abox.edge_dst],
+            )),
+            axis=0,
+        )
+        return NativeABox(
+            mapping=native_abox.mapping,
+            type_src=types[:, 0].astype(np.int64, copy=False),
+            type_cls=types[:, 1].astype(np.int64, copy=False),
+            edge_src=edges[:, 0].astype(np.int32, copy=False),
+            edge_prop=edges[:, 1].astype(np.int32, copy=False),
+            edge_dst=edges[:, 2].astype(np.int32, copy=False),
+            literal_datatype_idx=native_abox.literal_datatype_idx,
+            literal_numeric_value=native_abox.literal_numeric_value,
+        )
+    # Singleton components are already represented by the base arrays.  Do
+    # not create a repeat/tile/column_stack batch for every ordinary edge:
+    # OWL2Bench has only a few nontrivial sameAs components but many edges.
+    nontrivial_groups = {
+        int(node): members
+        for members in groups.values()
+        if members.size > 1
+        for node in members
+    }
     type_parts = [np.column_stack((native_abox.type_src, native_abox.type_cls))]
     for members in groups.values():
         if members.size == 1:
@@ -6485,16 +7127,26 @@ def _materialize_native_abox_sameas(native_abox: NativeABox) -> NativeABox:
             type_parts.append(np.column_stack((members, np.full(members.size, cls, dtype=np.int64))))
     edge_parts = [np.column_stack((native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst))]
     for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
-        sources, targets = member_group[int(src)], member_group[int(dst)]
+        sources = nontrivial_groups.get(int(src))
+        targets = nontrivial_groups.get(int(dst))
+        if sources is None and targets is None:
+            continue
+        if sources is None:
+            sources = np.asarray([src], dtype=np.int32)
+        if targets is None:
+            targets = np.asarray([dst], dtype=np.int32)
         expanded_src = np.repeat(sources, targets.size)
         expanded_dst = np.tile(targets, sources.size)
         edge_parts.append(np.column_stack((expanded_src, np.full(expanded_src.size, prop, dtype=np.int32), expanded_dst)))
     for members in groups.values():
-        if members.size > 1:
+        if emit_equality_edges and members.size > 1:
             src = np.repeat(members, members.size)
             dst = np.tile(members, members.size)
-            keep = src != dst
-            edge_parts.append(np.column_stack((src[keep], np.full(keep.sum(), same_as, dtype=np.int32), dst[keep])))
+            # Equality closure is reflexive as well as symmetric/transitive.
+            # The RDFLib reference pass emits these diagonal rows; keeping
+            # them makes a nominal-created component observationally identical
+            # to an explicit sameAs component.
+            edge_parts.append(np.column_stack((src, np.full(src.size, same_as, dtype=np.int32), dst)))
     types = np.unique(np.concatenate(type_parts, axis=0), axis=0)
     edges = np.unique(np.concatenate(edge_parts, axis=0), axis=0)
     return NativeABox(
@@ -6878,6 +7530,7 @@ def load_reasoning_dataset(
     schema_formats: Optional[Sequence[Optional[str]]] = None,
     data_formats: Optional[Sequence[Optional[str]]] = None,
     data_loader: str = "auto",
+    rdf_compatibility: str = "auto",
     include_literals: bool = True,
     include_type_edges: bool = False,
     materialize_hierarchy: Optional[bool] = None,
@@ -6894,6 +7547,7 @@ def load_reasoning_dataset(
     materialize_reflexive_properties_policy: str = "auto",
     materialize_target_roles: Optional[bool] = None,
     materialize_target_roles_policy: str = "auto",
+    import_schema_individuals: bool = False,
     native_sameas_canonicalization: bool = False,
     target_classes: Optional[Sequence[str | URIRef]] = None,
     dependency_closure: Optional[TargetDependencyClosure] = None,
@@ -6904,16 +7558,96 @@ def load_reasoning_dataset(
     - data paths contribute the instance graph that becomes the KGraph
     """
 
-    schema_graph = (
-        load_rdflib_graph(schema_paths, formats=schema_formats)
-        if schema_paths is not None
-        else Graph()
+    from .native_runtime import (
+        NativeRuntimeFeatureError,
+        normalize_rdf_compatibility,
+        require_rdf_compatibility,
     )
+
+    normalized_loader = data_loader.strip().lower()
+    if normalized_loader not in {"auto", "fastkg", "rdflib"}:
+        raise ValueError("data_loader must be one of: auto, fastkg, rdflib.")
+    compatibility_policy = normalize_rdf_compatibility(rdf_compatibility)
+    if compatibility_policy == "forbid":
+        unsupported = []
+        if normalized_loader not in {"auto", "fastkg"}:
+            unsupported.append("data_loader='rdflib'")
+        if schema_paths is None or data_paths is None:
+            unsupported.append("missing combined schema/data file inputs")
+        if schema_formats is not None or data_formats is not None:
+            unsupported.append("explicit per-file syntax overrides")
+        if not include_literals or include_type_edges:
+            unsupported.append("literal/type-edge compatibility options")
+        requested_passes = (
+            materialize_target_roles,
+        )
+        if (
+            materialize_hierarchy not in {False, True}
+            or materialize_reflexive_properties not in {False, True}
+            or materialize_sameas not in {False, True}
+            or materialize_atomic_domain_range not in {False, True}
+            or materialize_horn_safe_domain_range not in {False, True}
+            or import_schema_individuals not in {False, True}
+            or any(value is not False for value in requested_passes)
+            or target_classes
+            or dependency_closure
+        ):
+            unsupported.append("schema-driven preprocessing or query planning")
+        if unsupported:
+            raise NativeRuntimeFeatureError(
+                "The bounded fastkg-only dataset path does not support "
+                + ", ".join(unsupported)
+                + ". Use rdf_compatibility='auto' for the compatibility path."
+            )
+        return _load_fastkg_native_runtime_dataset(
+            schema_paths,
+            data_paths,
+            materialize_hierarchy=bool(materialize_hierarchy),
+            materialize_reflexive_properties=bool(materialize_reflexive_properties),
+            materialize_sameas=bool(materialize_sameas),
+            materialize_haskey_equality=bool(materialize_haskey_equality),
+            materialize_atomic_domain_range=bool(materialize_atomic_domain_range),
+            materialize_horn_safe_domain_range=bool(materialize_horn_safe_domain_range),
+            import_schema_individuals=bool(import_schema_individuals),
+        )
+    # The combined parser and schema reader are native, but dataset assembly
+    # still supplies Graph compatibility views to preprocessing/query planning.
+    # Make that remaining dependency an explicit policy decision.
+    if normalized_loader in {"auto", "fastkg"}:
+        require_rdf_compatibility(
+            rdf_compatibility,
+            operation="file-backed reasoning dataset construction",
+        )
     source_native_abox: Optional[NativeABox] = None
     source_native_schema_abox: Optional[NativeABox] = None
-    if data_paths is None:
+    combined_fastkg_loaded = False
+    # The normal supported path parses every file exactly once in fastkg.  An
+    # explicit syntax override remains a compatibility path until load_files
+    # accepts per-file syntax arguments.
+    if (
+        schema_paths is not None
+        and data_paths is not None
+        and normalized_loader in {"auto", "fastkg"}
+        and schema_formats is None
+        and data_formats is None
+    ):
+        try:
+            schema_graph, data_graph = load_fastkg_combined_graphs(schema_paths, data_paths)
+            source_native_abox = data_graph._fastkg_native_abox
+            source_native_schema_abox = data_graph._fastkg_native_schema_abox
+            combined_fastkg_loaded = True
+        except ImportError:
+            if normalized_loader == "fastkg":
+                raise
+    if not combined_fastkg_loaded:
+        schema_graph = (
+            load_rdflib_graph(schema_paths, formats=schema_formats)
+            if schema_paths is not None
+            else Graph()
+        )
+    if not combined_fastkg_loaded and data_paths is None:
         data_graph = Graph()
-    elif data_loader.strip().lower() in {"auto", "fastkg"}:
+    elif not combined_fastkg_loaded and normalized_loader in {"auto", "fastkg"}:
         try:
             data_graph, payload = load_fastkg_graph_with_payload(data_paths, data_formats)
             if payload is not None:
@@ -6924,8 +7658,14 @@ def load_reasoning_dataset(
                 raise
             data_graph = load_rdflib_graph(data_paths, formats=data_formats)
     else:
-        data_graph = load_data_graph(data_paths, formats=data_formats, data_loader=data_loader)
-    if data_loader.strip().lower() in {"auto", "fastkg"} and schema_paths is not None and data_paths is not None:
+        if not combined_fastkg_loaded:
+            data_graph = load_data_graph(data_paths, formats=data_formats, data_loader=data_loader)
+    if (
+        not combined_fastkg_loaded
+        and normalized_loader in {"auto", "fastkg"}
+        and schema_paths is not None
+        and data_paths is not None
+    ):
         try:
             attach_fastkg_combined_native_sidecars(
                 data_graph,
@@ -7063,7 +7803,14 @@ def build_reasoning_dataset_from_graphs(
     # Other graph-mutating preprocessors remain on the established RDF path.
     native_positive_abox_eligible = (
         source_native_abox is not None
-        and not preprocessing_plan.materialize_sameas.enabled
+        # Native sameAs canonicalization keeps both explicit sameAs and
+        # HasKey-derived equality in the numeric ABox.  Treat it as native
+        # eligibility rather than rejecting the entire initial lowering just
+        # because the profile enables equality preprocessing.
+        and (
+            not preprocessing_plan.materialize_sameas.enabled
+            or native_sameas_canonicalization
+        )
         and not include_type_edges
         and (
             source_native_schema_abox is not None
@@ -7356,10 +8103,17 @@ def build_reasoning_dataset_from_graphs(
     ontology_graph = aggregate_rdflib_graphs((schema_graph, effective_data_graph))
 
     kg_source = effective_data_graph if len(effective_data_graph) > 0 else ontology_graph
-    contains_negative_property_assertions = any(
-        obj == OWL.NegativePropertyAssertion
-        for _subj, _pred, obj in effective_data_graph.triples((None, RDF.type, None))
-    )
+    native_negative_file_ids = source_native_data_file_ids
+    if source_native_store is not None and native_negative_file_ids is not None:
+        contains_negative_property_assertions = bool(np.isin(
+            source_native_store.negative_assertion_file_ids,
+            np.asarray(native_negative_file_ids, dtype=np.int32),
+        ).any())
+    else:
+        contains_negative_property_assertions = any(
+            obj == OWL.NegativePropertyAssertion
+            for _subj, _pred, obj in effective_data_graph.triples((None, RDF.type, None))
+        )
     native_fallback_reasons: list[str] = []
     if source_native_abox is None:
         native_fallback_reasons.append("no fastkg native ABox source is attached")
@@ -7426,18 +8180,47 @@ def build_reasoning_dataset_from_graphs(
                 schema_datatype_terms=cache.schema_datatype_terms,
             )
             source_native_abox = _merge_native_aboxes(source_native_abox, imported_native_abox)
-        native_abox = _extend_native_abox_vocabulary(
-            source_native_abox,
-            schema_property_terms=cache.schema_property_terms,
-            schema_class_terms=cache.schema_class_terms,
-            schema_datatype_terms=cache.schema_datatype_terms,
-        )
-        if include_negative_helpers and contains_negative_property_assertions:
-            native_abox = _add_native_negative_property_helpers(
-                native_abox,
-                effective_data_graph,
-                include_literals=include_literals,
+        # A native_schema_v1 combined store owns one global vocabulary for the
+        # ABox and every schema-only term.  Keep that mapping and the assertion
+        # IDs exactly as fastkg emitted them: the older extension path is only
+        # for a legacy sidecar whose payload did not carry the Phase C schema
+        # vocabulary.
+        if source_native_store is not None and source_native_data_file_ids is not None:
+            native_abox = source_native_abox
+            mapping = native_abox.mapping
+            missing_native_vocabulary = (
+                set(cache.schema_property_terms) - set(mapping.prop_terms)
+                or set(cache.schema_class_terms) - set(mapping.class_terms)
+                or set(cache.schema_datatype_terms) - set(mapping.datatype_terms)
             )
+            if missing_native_vocabulary:
+                native_abox = _extend_native_abox_vocabulary(
+                    native_abox,
+                    schema_property_terms=cache.schema_property_terms,
+                    schema_class_terms=cache.schema_class_terms,
+                    schema_datatype_terms=cache.schema_datatype_terms,
+                )
+        else:
+            native_abox = _extend_native_abox_vocabulary(
+                source_native_abox,
+                schema_property_terms=cache.schema_property_terms,
+                schema_class_terms=cache.schema_class_terms,
+                schema_datatype_terms=cache.schema_datatype_terms,
+            )
+        if include_negative_helpers and contains_negative_property_assertions:
+            if source_native_store is not None and native_negative_file_ids is not None:
+                native_abox = _add_native_negative_property_helpers_from_records(
+                    native_abox,
+                    source_native_store,
+                    file_ids=native_negative_file_ids,
+                    include_literals=include_literals,
+                )
+            else:
+                native_abox = _add_native_negative_property_helpers(
+                    native_abox,
+                    effective_data_graph,
+                    include_literals=include_literals,
+                )
         preprocessing_timings.native_abox_alignment_elapsed_ms += (perf_counter() - t0) * 1000.0
         if use_native_abox_reflexive:
             t0 = perf_counter()
@@ -7582,6 +8365,12 @@ def build_reasoning_dataset_from_graphs(
         preprocessing_timings=preprocessing_timings,
         sameas_canonical_map=sameas_canonical_map,
         sameas_members_by_canonical=sameas_members_by_canonical,
+        native_schema_store=source_native_store,
+        native_schema_file_ids=(
+            tuple(source_native_schema_file_ids)
+            if source_native_schema_file_ids is not None
+            else None
+        ),
     )
 
 
@@ -7627,6 +8416,11 @@ def summarize_loaded_kgraph(
 def _rdf_list_members(graph: Graph, head: Identifier) -> List[Identifier]:
     if not isinstance(head, BNode):
         return []
+    # NativeSchemaReader keeps RDF lists as indexed native rows.  Do not
+    # instantiate rdflib.collection.Collection on that compatibility reader.
+    native_members = getattr(graph, "list_members", None)
+    if native_members is not None:
+        return list(native_members(head))
     return list(Collection(graph, head))
 
 
@@ -7785,7 +8579,7 @@ def _parse_datatype_restriction(
             base_datatype = on_datatype
             restrictions_head = ontology_graph.value(expr, OWL.withRestrictions)
             if isinstance(restrictions_head, BNode):
-                for restriction in Collection(ontology_graph, restrictions_head):
+                for restriction in _rdf_list_members(ontology_graph, restrictions_head):
                     if not isinstance(restriction, BNode):
                         continue
                     lower_inclusive = _literal_to_float(
@@ -10815,6 +11609,550 @@ def compile_class_to_dag(
     return ConstraintDAG(nodes=nodes, root_idx=root_idx, layers=_compute_layers(nodes))
 
 
+def compile_native_class_to_dag(
+    native_store,
+    target_class: str | URIRef,
+    *,
+    schema_file_ids: Optional[Sequence[int]] = None,
+    **kwargs,
+) -> ConstraintDAG:
+    """Compile a supported class expression from fastkg schema rows.
+
+    This is the Phase C.4 entry point.  It deliberately reuses the established
+    compiler over a narrow read-only schema protocol, rather than creating an
+    RDFLib graph or duplicating OWL semantics.  The native reader retains the
+    parser-global IDs and materializes RDF terms only when this compatibility
+    compiler needs a term lookup.
+    """
+    from .native_schema import native_schema_reader
+
+    reader = native_schema_reader(native_store, schema_file_ids=schema_file_ids)
+    context = build_ontology_compile_context(reader)
+    return compile_class_to_dag(
+        reader,
+        native_store.abox.mapping,
+        target_class,
+        compile_context=context,
+        **kwargs,
+    )
+
+
+def compile_dataset_class_to_dag(
+    dataset: ReasoningDataset,
+    target_class: str | URIRef,
+    **kwargs,
+) -> ConstraintDAG:
+    """Compile from the native schema reader when this dataset has one.
+
+    This is the production-facing dispatch point for Phase D.1.  Callers that
+    construct a dataset from in-memory RDFLib graphs retain the established
+    compiler; file-backed ``auto``/``fastkg`` datasets use the same combined
+    parser store that produced their KGraph.
+    """
+    if dataset.native_schema_store is not None and dataset.native_schema_file_ids is not None:
+        return compile_native_class_to_dag(
+            dataset.native_schema_store,
+            target_class,
+            schema_file_ids=dataset.native_schema_file_ids,
+            **kwargs,
+        )
+    return compile_class_to_dag(dataset.ontology_graph, dataset.mapping, target_class, **kwargs)
+
+
+def evaluate_native_runtime_targets(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[str | URIRef],
+    *,
+    device: str = "cpu",
+    threshold: float = 0.999,
+) -> tuple[Dict[URIRef, set[Identifier]], Dict[URIRef, Dict[Identifier, float]], float, float]:
+    """Evaluate explicit targets without RDFLib graph construction.
+
+    This bounded D.3 runner intentionally omits graph-based target discovery,
+    preprocessing, and oracle reporting.  It does materialize the requested
+    native named-class dependency closure into ``KGraph.node_types``: a target
+    such as ``A and exists r.B`` must see inferred ``B`` memberships before its
+    own DAG is evaluated.
+    """
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
+        raise ValueError("native runtime evaluation requires a dataset loaded with rdf_compatibility='forbid'.")
+    normalized_targets = [URIRef(str(target)) for target in target_classes]
+    missing = [target for target in normalized_targets if target not in dataset.mapping.class_to_idx]
+    if missing:
+        raise KeyError("Target classes are absent from the native schema vocabulary: " + ", ".join(map(str, missing)))
+
+    from .dag_reasoner import DAGReasoner
+
+    compile_t0 = perf_counter()
+    from .native_schema import native_schema_reader
+
+    reader = native_schema_reader(
+        dataset.native_schema_store,
+        schema_file_ids=dataset.native_schema_file_ids,
+    )
+    reports = [
+        build_dag_dependency_report(reader, dataset.mapping, target)
+        for target in normalized_targets
+    ]
+    materialization_classes = sorted(
+        {
+            class_term
+            for report in reports
+            for class_term in report.inferable_named_classes
+            if class_term in dataset.mapping.class_to_idx
+        } | set(normalized_targets),
+        key=str,
+    )
+    dags = {
+        class_term: compile_dataset_class_to_dag(dataset, class_term)
+        for class_term in materialization_classes
+    }
+    dag_compile_elapsed_ms = (perf_counter() - compile_t0) * 1000.0
+    reasoner = DAGReasoner(dataset.kg, device=device)
+    eval_t0 = perf_counter()
+    # This mirrors ``materialize_supported_class_inferences`` at the tensor
+    # boundary.  Every round reads the current on-device types, derives all
+    # dependency classes together, and applies only genuinely new positives.
+    # The bounded guard is the same practical protection used by the
+    # compatibility materializer for cyclic named definitions.
+    for _iteration in range(10):
+        reasoner.clear_concepts()
+        for class_term in materialization_classes:
+            reasoner.add_concept(str(class_term), dags[class_term])
+        scores = reasoner.evaluate_all()
+        class_indices = torch.as_tensor(
+            [dataset.mapping.class_to_idx[class_term] for class_term in materialization_classes],
+            device=scores.device,
+            dtype=torch.long,
+        )
+        additions = (scores >= threshold) & (reasoner.eval_graph.node_types[:, class_indices] < threshold)
+        positive = torch.nonzero(additions, as_tuple=False)
+        if positive.numel() == 0:
+            break
+        reasoner.apply_type_updates(
+            positive[:, 0],
+            class_indices[positive[:, 1]],
+        )
+    # Re-evaluate after the last update so callers receive scores from the
+    # stabilized graph rather than the round that produced its final types.
+    reasoner.clear_concepts()
+    for class_term in materialization_classes:
+        reasoner.add_concept(str(class_term), dags[class_term])
+    score_matrix = reasoner.evaluate_all().detach().cpu()
+    dag_eval_elapsed_ms = (perf_counter() - eval_t0) * 1000.0
+
+    members: Dict[URIRef, set[Identifier]] = {}
+    scores: Dict[URIRef, Dict[Identifier, float]] = {}
+    column_by_class = {class_term: index for index, class_term in enumerate(materialization_classes)}
+    for target in normalized_targets:
+        column_scores = score_matrix[:, column_by_class[target]]
+        scores[target] = {
+            term: float(value)
+            for term, value in zip(dataset.mapping.node_terms, column_scores.tolist())
+        }
+        members[target] = {
+            term for term, value in scores[target].items() if value >= threshold
+        }
+    return members, scores, dag_compile_elapsed_ms, dag_eval_elapsed_ms
+
+
+def materialize_native_runtime_sufficient_targets(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[str | URIRef],
+    *,
+    device: str = "cpu",
+    threshold: float = 0.999,
+    max_iterations: int = 10,
+) -> tuple[Dict[URIRef, set[Identifier]], Dict[URIRef, Dict[Identifier, float]], float, float, int]:
+    """Run the positive, sufficient-condition half of stratified reasoning.
+
+    The EL profiles do not enable negative verification by default.  Their
+    stratified result is therefore a monotone Horn-style type fixpoint, which
+    can be compiled from ``NativeSchemaReader`` and applied directly to the
+    existing KGraph without constructing a compatibility RDF graph.
+    """
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
+        raise ValueError("native stratified evaluation requires a graph-free fastkg dataset")
+    normalized_targets = [URIRef(str(target)) for target in target_classes]
+    missing = [target for target in normalized_targets if target not in dataset.mapping.class_to_idx]
+    if missing:
+        raise KeyError("Target classes are absent from the native schema vocabulary: " + ", ".join(map(str, missing)))
+
+    from .dag_reasoner import DAGReasoner
+    from .native_schema import native_schema_reader
+
+    compile_t0 = perf_counter()
+    reader = native_schema_reader(dataset.native_schema_store, schema_file_ids=dataset.native_schema_file_ids)
+    rule_set = collect_normalized_sufficient_condition_rules(reader)
+    antecedents = index_normalized_sufficient_rules_by_consequent(rule_set)
+    closure = compute_sufficient_rule_dependency_closure(rule_set, normalized_targets)
+    materialization_classes = sorted(
+        {
+            class_term
+            for class_term in closure.inferable_named_classes
+            if class_term in dataset.mapping.class_to_idx
+        } | set(normalized_targets),
+        key=str,
+    )
+    compile_context = build_ontology_compile_context(reader)
+    dags = {
+        class_term: compile_sufficient_condition_dag(
+            reader,
+            dataset.mapping,
+            class_term,
+            rule_set=rule_set,
+            antecedents_by_consequent=antecedents,
+            compile_context=compile_context,
+        )
+        for class_term in materialization_classes
+    }
+    dag_compile_elapsed_ms = (perf_counter() - compile_t0) * 1000.0
+
+    reasoner = DAGReasoner(dataset.kg, device=device)
+    eval_t0 = perf_counter()
+    class_indices = torch.as_tensor(
+        [dataset.mapping.class_to_idx[class_term] for class_term in materialization_classes],
+        device=reasoner.eval_graph.node_types.device,
+        dtype=torch.long,
+    )
+    iterations = 0
+    for iterations in range(1, max_iterations + 1):
+        reasoner.clear_concepts()
+        for class_term in materialization_classes:
+            reasoner.add_concept(str(class_term), dags[class_term])
+        score_matrix = reasoner.evaluate_all()
+        additions = (score_matrix >= threshold) & (reasoner.eval_graph.node_types[:, class_indices] < threshold)
+        positive = torch.nonzero(additions, as_tuple=False)
+        if positive.numel() == 0:
+            break
+        reasoner.apply_type_updates(positive[:, 0], class_indices[positive[:, 1]])
+    reasoner.clear_concepts()
+    for class_term in materialization_classes:
+        reasoner.add_concept(str(class_term), dags[class_term])
+    score_matrix = reasoner.evaluate_all().detach().cpu()
+    dag_eval_elapsed_ms = (perf_counter() - eval_t0) * 1000.0
+
+    # Keep the dataset's native ABox and KGraph coherent for callers which
+    # inspect the materialized result after ``TensorKG.materialize()``.
+    if dataset.native_abox is not None:
+        type_rows = torch.nonzero(dataset.kg.node_types >= threshold, as_tuple=False).cpu().numpy()
+        dataset.native_abox = NativeABox(
+            mapping=dataset.native_abox.mapping,
+            type_src=type_rows[:, 0].astype(np.int64, copy=False),
+            type_cls=type_rows[:, 1].astype(np.int64, copy=False),
+            edge_src=dataset.native_abox.edge_src,
+            edge_prop=dataset.native_abox.edge_prop,
+            edge_dst=dataset.native_abox.edge_dst,
+            literal_datatype_idx=dataset.native_abox.literal_datatype_idx,
+            literal_numeric_value=dataset.native_abox.literal_numeric_value,
+        )
+
+    members: Dict[URIRef, set[Identifier]] = {}
+    scores: Dict[URIRef, Dict[Identifier, float]] = {}
+    column_by_class = {class_term: index for index, class_term in enumerate(materialization_classes)}
+    for target in normalized_targets:
+        column_scores = score_matrix[:, column_by_class[target]]
+        scores[target] = {
+            term: float(value)
+            for term, value in zip(dataset.mapping.node_terms, column_scores.tolist())
+        }
+        members[target] = {term for term, value in scores[target].items() if value >= threshold}
+    return members, scores, dag_compile_elapsed_ms, dag_eval_elapsed_ms, iterations
+
+
+def evaluate_native_runtime_filtered_admissibility(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[str | URIRef],
+    *,
+    device: str = "cpu",
+    threshold: float = 0.999,
+    max_iterations: int = 10,
+    enable_negative_verification: bool = False,
+) -> tuple[Dict[URIRef, set[Identifier]], Dict[URIRef, Dict[Identifier, float]], float, float, int]:
+    """Native positive stage of filtered admissibility.
+
+    This is the monotone necessary-condition stabilization from the regular
+    filtered pipeline.  Each round feeds the current admissible target members
+    back as type rows, then retains only candidates which remain admissible.
+    Negative/blocker rechecking is intentionally a separate later stage.
+    """
+    normalized_targets = [URIRef(str(target)) for target in target_classes]
+    members, _scores, compile_ms, eval_ms = evaluate_native_runtime_targets(
+        dataset,
+        normalized_targets,
+        device=device,
+        threshold=threshold,
+    )
+    current = {target: set(values) for target, values in members.items()}
+    iterations = 0
+    for iterations in range(1, max_iterations + 1):
+        additions: list[tuple[int, int]] = []
+        for target in normalized_targets:
+            class_idx = dataset.mapping.class_to_idx[target]
+            additions.extend(
+                (dataset.mapping.node_to_idx[term], class_idx)
+                for term in current.get(target, set())
+                if term in dataset.mapping.node_to_idx
+            )
+        if additions:
+            rows = np.asarray(additions, dtype=np.int64)
+            dataset.kg.node_types[rows[:, 0], rows[:, 1]] = 1.0
+        next_members, _next_scores, round_compile_ms, round_eval_ms = evaluate_native_runtime_targets(
+            dataset,
+            normalized_targets,
+            device=device,
+            threshold=threshold,
+        )
+        compile_ms += round_compile_ms
+        eval_ms += round_eval_ms
+        stabilized = {
+            target: current.get(target, set()) & next_members.get(target, set())
+            for target in normalized_targets
+        }
+        if stabilized == current:
+            current = stabilized
+            break
+        current = stabilized
+
+    if enable_negative_verification:
+        completeness, blocked = evaluate_native_runtime_negative_blockers(
+            dataset,
+            normalized_targets,
+            threshold=threshold,
+        )
+        current = {
+            target: (
+                current.get(target, set()) - blocked.get(target, set())
+                if completeness.get(target, False)
+                else set()
+            )
+            for target in normalized_targets
+        }
+
+    # Filtered admissibility reports binary membership after the stabilization
+    # stage.  Keep scores aligned with that contract rather than returning the
+    # last fuzzy/necessary-condition scores.
+    scores = {
+        target: {
+            term: 1.0 if term in current.get(target, set()) else 0.0
+            for term in dataset.mapping.node_terms
+        }
+        for target in normalized_targets
+    }
+    if dataset.native_abox is not None:
+        type_rows = torch.nonzero(dataset.kg.node_types >= threshold, as_tuple=False).cpu().numpy()
+        dataset.native_abox = NativeABox(
+            mapping=dataset.native_abox.mapping,
+            type_src=type_rows[:, 0].astype(np.int64, copy=False),
+            type_cls=type_rows[:, 1].astype(np.int64, copy=False),
+            edge_src=dataset.native_abox.edge_src,
+            edge_prop=dataset.native_abox.edge_prop,
+            edge_dst=dataset.native_abox.edge_dst,
+            literal_datatype_idx=dataset.native_abox.literal_datatype_idx,
+            literal_numeric_value=dataset.native_abox.literal_numeric_value,
+        )
+    return current, scores, compile_ms, eval_ms, iterations
+
+
+def evaluate_native_runtime_negative_blockers(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[str |URIRef],
+    *,
+    threshold: float = 0.999,
+) -> tuple[Dict[URIRef, bool], Dict[URIRef, set[Identifier]]]:
+    """Evaluate the supported negative blocker fragment without an RDFLib Graph."""
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None or dataset.native_abox is None:
+        raise ValueError("native negative blockers require a graph-free fastkg dataset")
+    from .native_schema import get_native_schema_maps
+
+    targets = [URIRef(str(target)) for target in target_classes]
+    store = dataset.native_schema_store
+    schema_maps = get_native_schema_maps(store, schema_file_ids=dataset.native_schema_file_ids)
+    mapping = dataset.mapping
+    node_types = dataset.kg.node_types.detach().cpu()
+    literal_values: Dict[tuple[int, int], set[int]] = defaultdict(set)
+    different_from_id = mapping.prop_to_idx.get(OWL.differentFrom)
+    different_from_pairs: set[tuple[int, int]] = set()
+    for src, prop, dst in zip(dataset.native_abox.edge_src, dataset.native_abox.edge_prop, dataset.native_abox.edge_dst):
+        src, prop, dst = int(src), int(prop), int(dst)
+        if isinstance(mapping.node_terms[dst], Literal):
+            literal_values[(src, prop)].add(dst)
+        if prop == different_from_id:
+            different_from_pairs.add((src, dst))
+            different_from_pairs.add((dst, src))
+    schema_ids = np.asarray(dataset.native_schema_file_ids, dtype=np.int32)
+    negative_records = {
+        (int(src), int(prop), int(dst))
+        for src, prop, dst, file_id in zip(
+            dataset.native_schema_store.negative_assertion_sources,
+            dataset.native_schema_store.negative_assertion_properties,
+            dataset.native_schema_store.negative_assertion_targets,
+            dataset.native_schema_store.negative_assertion_file_ids,
+        )
+        if not np.isin(file_id, schema_ids)
+    }
+    blocked: Dict[URIRef, set[Identifier]] = {target: set() for target in targets}
+    complete: Dict[URIRef, bool] = {}
+    for target in targets:
+        target_idx = mapping.class_to_idx.get(target)
+        if target_idx is None:
+            continue
+        store_target_idx = store.abox.mapping.class_to_idx.get(target)
+        spec = schema_maps.negative_blocker_specs.get(store_target_idx)
+        if spec is None:
+            complete[target] = True
+            continue
+        complete[target] = not spec.unsupported and not spec.disjunctive
+        for store_blocker_idx in spec.blocker_class_ids:
+            blocker_idx = mapping.class_to_idx.get(store.abox.mapping.class_terms[store_blocker_idx])
+            if blocker_idx is None:
+                continue
+            blocked[target].update(
+                mapping.node_terms[node]
+                for node in torch.nonzero(node_types[:, blocker_idx] >= threshold, as_tuple=False).flatten().tolist()
+            )
+        for store_nominal_idx in spec.nominal_member_ids:
+            nominal_idx = mapping.node_to_idx.get(store.abox.mapping.node_terms[store_nominal_idx])
+            if nominal_idx is None:
+                continue
+            blocked[target].update(
+                mapping.node_terms[node]
+                for node in range(len(mapping.node_terms))
+                if (node, nominal_idx) in different_from_pairs
+            )
+        for store_prop_idx, store_required_idx in spec.functional_data_requirements:
+            prop_idx = mapping.prop_to_idx.get(store.abox.mapping.prop_terms[store_prop_idx])
+            required_idx = mapping.node_to_idx.get(store.abox.mapping.node_terms[store_required_idx])
+            if prop_idx is None or required_idx is None:
+                continue
+            for node in range(len(mapping.node_terms)):
+                values = literal_values.get((node, prop_idx), set())
+                if values and any(value != required_idx for value in values):
+                    blocked[target].add(mapping.node_terms[node])
+        for store_prop_idx, store_required_idx in spec.exact_property_requirements:
+            prop_idx = mapping.prop_to_idx.get(store.abox.mapping.prop_terms[store_prop_idx])
+            required_idx = mapping.node_to_idx.get(store.abox.mapping.node_terms[store_required_idx])
+            if prop_idx is None or required_idx is None:
+                continue
+            blocked[target].update(
+                mapping.node_terms[node]
+                for node in range(len(mapping.node_terms))
+                if (node, prop_idx, required_idx) in negative_records
+            )
+    return complete, blocked
+
+
+def materialize_native_runtime_negative_class_blockers(
+    dataset: ReasoningDataset,
+    *,
+    target_classes: Optional[Sequence[str | URIRef]] = None,
+    threshold: float = 0.999,
+) -> NegativeBlockerResult:
+    """Adapt native blocker membership sets to the shared status contract."""
+    if target_classes is None:
+        target_classes = [
+            term for term in dataset.mapping.class_terms if isinstance(term, URIRef)
+        ]
+    targets = [URIRef(str(target)) for target in target_classes]
+    _complete, blocked_members = evaluate_native_runtime_negative_blockers(
+        dataset, targets, threshold=threshold
+    )
+    blocker = URIRef("urn:dag:blocker:nativeNegativeVerification")
+    blocked: list[BlockedClassAssertion] = []
+    conflicts: list[BlockedClassAssertion] = []
+    for target in targets:
+        class_idx = dataset.mapping.class_to_idx.get(target)
+        if class_idx is None:
+            continue
+        positive_nodes = {
+            dataset.mapping.node_terms[index]
+            for index in torch.nonzero(
+                dataset.kg.node_types[:, class_idx].detach().cpu() >= threshold,
+                as_tuple=False,
+            ).flatten().tolist()
+        }
+        for node in blocked_members.get(target, set()):
+            item = BlockedClassAssertion(node, target, blocker)
+            blocked.append(item)
+            if node in positive_nodes:
+                conflicts.append(item)
+    return NegativeBlockerResult(
+        dataset=dataset,
+        blocker_specs={},
+        blocked_assertions=sorted(blocked, key=lambda item: (str(item.target_class), str(item.node_term))),
+        conflicting_positive_assertions=sorted(conflicts, key=lambda item: (str(item.target_class), str(item.node_term))),
+    )
+
+
+def materialize_native_runtime_target_roles(
+    dataset: ReasoningDataset,
+    target_classes: Sequence[str | URIRef],
+) -> ReasoningDataset:
+    """Apply target-scoped native RBox closure without a compatibility graph.
+
+    Targets are selected by the public API only at ``run`` time, after file
+    loading.  Derive their role seeds from native DAG dependency reports here,
+    saturate the mutable numeric ABox, and rebuild the KGraph from those
+    arrays.  The saturation kernel itself is already CSR/ID based; the native
+    schema reader supplies its RBox view instead of RDFLib ``Graph`` walks.
+    """
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None or dataset.native_abox is None:
+        raise ValueError("native target-role closure requires a graph-free fastkg dataset")
+    from .native_schema import native_schema_reader
+
+    normalized_targets = [URIRef(str(target)) for target in target_classes]
+    reader = native_schema_reader(
+        dataset.native_schema_store,
+        schema_file_ids=dataset.native_schema_file_ids,
+    )
+    seed_properties = sorted(
+        {
+            prop
+            for target in normalized_targets
+            for prop in build_dag_dependency_report(reader, dataset.mapping, target).referenced_properties
+        },
+        key=str,
+    )
+    if not seed_properties:
+        return dataset
+    timings = dataset.preprocessing_timings or PreprocessingTimings()
+    t0 = perf_counter()
+    materialize_native_target_role_closure(
+        dataset.native_abox,
+        reader,
+        seed_properties=seed_properties,
+    )
+    timings.native_abox_target_role_elapsed_ms += (perf_counter() - t0) * 1000.0
+    t0 = perf_counter()
+    dataset.kg = native_abox_to_kgraph(dataset.native_abox, preprocessing_timings=timings)
+    timings.kgraph_build_elapsed_ms += (perf_counter() - t0) * 1000.0
+    dataset.preprocessing_timings = timings
+    return dataset
+
+
+def discover_native_runtime_targets(dataset: ReasoningDataset) -> List[URIRef]:
+    """Discover declared named classes from native schema type rows only."""
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
+        raise ValueError("native target discovery requires a dataset loaded with rdf_compatibility='forbid'.")
+    mapping = dataset.mapping
+    declaration_ids = {
+        class_idx
+        for term in (OWL.Class, RDFS.Class)
+        if (class_idx := mapping.class_to_idx.get(term)) is not None
+    }
+    if not declaration_ids:
+        return []
+    discovered: set[URIRef] = set()
+    rows = dataset.native_schema_store.native_schema_view().type_rows(dataset.native_schema_file_ids)
+    for node_idx, type_idx in rows:
+        if int(type_idx) not in declaration_ids:
+            continue
+        term = mapping.node_terms[int(node_idx)]
+        if isinstance(term, URIRef) and term in mapping.class_to_idx and not _is_datatype_term(term):
+            discovered.add(term)
+    return sorted(discovered, key=str)
+
+
 def _has_nontrivial_definition(ontology_graph: Graph, class_term: URIRef) -> bool:
     for expr in ontology_graph.objects(class_term, RDFS.subClassOf):
         if isinstance(expr, BNode):
@@ -10946,7 +12284,7 @@ def materialize_supported_class_inferences(
 
         reasoner = DAGReasoner(dataset.kg, device=device)
         for class_term in target_classes_to_materialize:
-            dag = compile_class_to_dag(dataset.ontology_graph, dataset.mapping, class_term)
+            dag = compile_dataset_class_to_dag(dataset, class_term)
             reasoner.add_concept(str(class_term), dag)
 
         scores = reasoner.evaluate_all().detach().cpu()
@@ -11120,10 +12458,13 @@ def materialize_positive_sufficient_class_inferences(
     loop_materialize_horn_safe_domain_range = preprocessing_plan.materialize_horn_safe_domain_range.enabled
     loop_materialize_atomic_domain_range = preprocessing_plan.materialize_atomic_domain_range.enabled
     loop_preprocessing_plan = preprocessing_plan
+    # An inferred membership in a singleton nominal or HasKey class can add a
+    # new equality component after initial preprocessing.  This remains true
+    # when the initial ABox was canonically saturated, so do not suppress the
+    # trigger merely because that preferred native mode is enabled.
     sameas_trigger_classes = (
-        set(build_cache.singleton_nominals.keys()) | set(active_has_key_axioms.keys())
-        if not native_sameas_canonicalization
-        else set()
+        set(build_cache.singleton_nominals.keys())
+        | set(active_has_key_axioms.keys())
     )
     sameas_state: Optional[SameAsIncrementalState] = None
     if target_terms:
@@ -11153,6 +12494,7 @@ def materialize_positive_sufficient_class_inferences(
     native_fast_reasoner = None
     native_fast_sim_class: Optional[torch.Tensor] = None
     use_incremental_rebuild = False
+    use_native_positive_updates = False
     previous_incremental_dataset: Optional[ReasoningDataset] = None
     seeded_dataset: Optional[ReasoningDataset] = initial_dataset
     pending_type_assertions: Optional[List[Tuple[Identifier, URIRef]]] = None
@@ -11167,13 +12509,35 @@ def materialize_positive_sufficient_class_inferences(
         and not preprocessing_plan.materialize_target_roles.enabled
         and not include_type_edges
     )
-    if use_native_gpu_el_loop:
+    # Fastkg's initial dataset construction can still decide whether a
+    # particular schema feature is native-eligible.  Do not nevertheless
+    # clone the compatibility ABox pre-emptively: native success means all
+    # later type/equality updates use NativeABox/KGraph directly.  The legacy
+    # branch below allocates this working graph lazily if it is actually used.
+    fastkg_native_loop_candidate = (
+        getattr(data_graph, "_fastkg_native_store", None) is not None
+        and not include_type_edges
+    )
+    if use_native_gpu_el_loop or fastkg_native_loop_candidate:
         current_data_graph = data_graph
     else:
         t0 = perf_counter()
         current_data_graph = Graph()
         for triple in data_graph:
             current_data_graph.add(triple)
+        # The mutable compatibility graph is an iterative working copy, but
+        # negative materialization still needs the immutable parser-global
+        # fastkg store for schema structure and explicit ABox negatives.
+        for attr_name in (
+            "_fastkg_native_abox",
+            "_fastkg_native_schema_abox",
+            "_fastkg_native_store",
+            "_fastkg_schema_file_ids",
+            "_fastkg_data_file_ids",
+        ):
+            native_sidecar = getattr(data_graph, attr_name, None)
+            if native_sidecar is not None:
+                setattr(current_data_graph, attr_name, native_sidecar)
         timings.initial_data_copy_elapsed_ms = (perf_counter() - t0) * 1000.0
         positive_root.add_child(
             ProfileNode(
@@ -11185,6 +12549,60 @@ def materialize_positive_sufficient_class_inferences(
         )
     native_fast_dataset: Optional[ReasoningDataset] = None
     native_fast_inferred_assertion_chunks: List[Tuple[torch.Tensor, torch.Tensor]] = []
+    # Native initial construction is only safe when every normalized rule
+    # class is already represented in fastkg's global class vocabulary.
+    def _condition_class_terms(condition: NormalizedSufficientCondition) -> set[URIRef]:
+        terms = ({condition.class_term} if condition.class_term is not None else set())
+        for child in condition.children:
+            terms.update(_condition_class_terms(child))
+        return terms
+
+    native_initial_class_terms = (
+        set(getattr(data_graph, "_fastkg_native_store").abox.mapping.class_terms)
+        if fastkg_native_loop_candidate
+        else set()
+    )
+    native_initial_class_terms.update(build_cache.schema_class_terms)
+    native_initial_required_classes = {
+        rule.consequent_class
+        for rule in base_rule_set.rules
+    }
+    for rule in base_rule_set.rules:
+        native_initial_required_classes.update(_condition_class_terms(rule.antecedent))
+    fastkg_native_initial_eligible = (
+        fastkg_native_loop_candidate
+        and native_initial_required_classes <= native_initial_class_terms
+    )
+    if fastkg_native_initial_eligible and seeded_dataset is None:
+        # Build the initial ABox directly from the already-parsed global store.
+        # This is intentionally outside the iteration timing: it replaces the
+        # former compatibility dataset refresh rather than adding another one.
+        native_store = getattr(data_graph, "_fastkg_native_store")
+        native_schema_file_ids = getattr(data_graph, "_fastkg_schema_file_ids")
+        native_data_file_ids = getattr(data_graph, "_fastkg_data_file_ids")
+        seeded_dataset = _load_fastkg_native_runtime_dataset(
+            store=native_store,
+            schema_file_ids=native_schema_file_ids,
+            data_file_ids=native_data_file_ids,
+            materialize_hierarchy=loop_materialize_hierarchy,
+            materialize_reflexive_properties=preprocessing_plan.materialize_reflexive_properties.enabled,
+            materialize_sameas=loop_materialize_sameas,
+            materialize_haskey_equality=loop_materialize_haskey_equality,
+            materialize_atomic_domain_range=loop_materialize_atomic_domain_range,
+            materialize_horn_safe_domain_range=loop_materialize_horn_safe_domain_range,
+            import_schema_individuals=False,
+            # Production GPU-DL eagerly propagates HasKey components but
+            # delays singleton nominal activation to the positive loop.  Its
+            # compatibility contract exposes propagated facts, not generated
+            # equality edges, during this initial pass.
+            materialize_identity_axioms=True,
+            materialize_singleton_nominals=False,
+            emit_equality_edges=False,
+            canonicalize_identity_components=True,
+            extra_schema_class_terms=tuple(build_cache.schema_class_terms),
+        )
+        if preprocessing_plan.materialize_target_roles.enabled and target_terms:
+            seeded_dataset = materialize_native_runtime_target_roles(seeded_dataset, target_terms)
     can_use_super_dag = False
     if enable_super_dag and use_native_gpu_el_loop and len(target_classes_to_materialize) > 1:
         plan_key = tuple(
@@ -11398,7 +12816,7 @@ def materialize_positive_sufficient_class_inferences(
             category="host_runtime",
             iteration=iterations,
         ) as iteration_node:
-            if use_native_gpu_el_loop and native_fast_dataset is not None:
+            if (use_native_gpu_el_loop or use_native_positive_updates) and native_fast_dataset is not None:
                 dataset = native_fast_dataset
                 native_fast_dataset = None
                 dataset_already_on_reasoner = True
@@ -11406,6 +12824,12 @@ def materialize_positive_sufficient_class_inferences(
                 dataset = seeded_dataset
                 seeded_dataset = None
                 dataset_already_on_reasoner = False
+                if dataset.preprocessing_timings is not None:
+                    _accumulate_preprocessing_timings(
+                        timings,
+                        dataset.preprocessing_timings,
+                        iteration_timing=iteration_timing,
+                    )
             elif use_incremental_rebuild:
                 dataset_already_on_reasoner = False
                 with profiler.scoped("dataset_refresh", "dataset_refresh", category="host_runtime") as dataset_node:
@@ -11809,7 +13233,11 @@ def materialize_positive_sufficient_class_inferences(
                     for node_idx, class_col_idx in zip(added_node_indices_cpu, added_class_col_indices_cpu)
                 ]
                 inferred_assertions.extend(additions_this_round)
-                current_data_graph = _ensure_mutable_graph(dataset.data_graph)
+                if not (
+                    dataset.native_schema_store is not None
+                    and dataset.native_abox is not None
+                ):
+                    current_data_graph = _ensure_mutable_graph(dataset.data_graph)
                 triggering_sameas_classes = sorted(
                     {
                         class_term
@@ -11819,7 +13247,15 @@ def materialize_positive_sufficient_class_inferences(
                     key=str,
                 )
                 rerun_sameas = bool(triggering_sameas_classes)
-                if use_native_gpu_el_loop:
+                # Fastkg-backed positive additions are ordinary type-ID
+                # updates.  Keep them native even when the surrounding
+                # profile still uses the compatibility evaluator; sameAs is
+                # the remaining case that requires a graph mutation.
+                use_native_positive_updates = (
+                    dataset.native_schema_store is not None
+                    and dataset.native_abox is not None
+                )
+                if use_native_gpu_el_loop or use_native_positive_updates:
                     native_fast_dataset = _dataset_with_updated_native_type_indices(
                         dataset,
                         added_node_indices,
@@ -11827,9 +13263,94 @@ def materialize_positive_sufficient_class_inferences(
                     )
                     pending_type_assertions = additions_this_round
                 else:
+                    # This is the compatibility-only escape hatch.  A
+                    # fastkg-native successful iteration never reaches it.
+                    current_data_graph = (
+                        _copy_graph(current_data_graph)
+                        if current_data_graph is data_graph
+                        else _ensure_mutable_graph(current_data_graph)
+                    )
                     for node_term, class_term in additions_this_round:
                         current_data_graph.add((node_term, RDF.type, class_term))
                     use_incremental_rebuild = True
+                # A fastkg-backed equality trigger is either handled by the
+                # numeric kernel below or is an explicit integration error.
+                # Do not silently turn a lost native schema-store sidecar
+                # into an RDFLib compatibility refresh.
+                fastkg_backed_dataset = (
+                    getattr(dataset.data_graph, "_fastkg_native_store", None) is not None
+                )
+                if (
+                    rerun_sameas
+                    and fastkg_backed_dataset
+                    and (dataset.native_abox is None or dataset.native_schema_store is None)
+                ):
+                    raise RuntimeError(
+                        "fastkg equality saturation requires both the native "
+                        "ABox and schema store; refusing compatibility refresh"
+                    )
+                if rerun_sameas and dataset.native_abox is not None and dataset.native_schema_store is not None:
+                    updated = _dataset_with_updated_native_type_indices(dataset, added_node_indices, added_class_indices)
+                    # Equality edges are an implementation detail of the
+                    # numeric kernel.  A schema can contain only a singleton
+                    # or HasKey axiom (with no asserted owl:sameAs edge), so
+                    # ensure that property is present without consulting an
+                    # RDFLib compatibility graph.
+                    updated_abox = _extend_native_abox_vocabulary(
+                        updated.native_abox,
+                        schema_property_terms=(),
+                        schema_class_terms=(),
+                        schema_datatype_terms=(),
+                        extra_property_terms=(OWL.sameAs,),
+                    )
+                    if updated_abox is not updated.native_abox:
+                        updated = ReasoningDataset(
+                            schema_graph=updated.schema_graph,
+                            data_graph=updated.data_graph,
+                            ontology_graph=updated.ontology_graph,
+                            kg=native_abox_to_kgraph(updated_abox),
+                            mapping=updated_abox.mapping,
+                            native_abox=updated_abox,
+                            native_schema_store=updated.native_schema_store,
+                            native_schema_file_ids=updated.native_schema_file_ids,
+                        )
+                    mapping = updated.mapping
+                    sameas_id = mapping.prop_to_idx.get(OWL.sameAs)
+                    if sameas_id is not None:
+                        singleton_ids = {
+                            mapping.class_to_idx[cls]: mapping.node_to_idx[member]
+                            for cls, members in build_cache.singleton_nominals.items()
+                            for member in (
+                                (members[0],)
+                                if isinstance(members, (list, tuple)) and len(members) == 1
+                                else (members,)
+                            )
+                            if cls in mapping.class_to_idx and member in mapping.node_to_idx
+                        }
+                        haskey_ids = {
+                            mapping.class_to_idx[cls]: tuple(mapping.prop_to_idx[prop] for prop in props if prop in mapping.prop_to_idx)
+                            for cls, props in active_has_key_axioms.items() if cls in mapping.class_to_idx
+                        }
+                        native_sameas_t0 = perf_counter()
+                        saturated = _materialize_native_abox_sameas_ids(
+                            updated.native_abox, sameas_property_id=sameas_id,
+                            singleton_nominals=singleton_ids, has_key_axioms=haskey_ids,
+                        )
+                        native_sameas_elapsed_ms = (perf_counter() - native_sameas_t0) * 1000.0
+                        timings.sameas_elapsed_ms += native_sameas_elapsed_ms
+                        iteration_timing.sameas_elapsed_ms += native_sameas_elapsed_ms
+                        iteration_timing.sameas_passes_elapsed_ms.append(native_sameas_elapsed_ms)
+                        native_fast_dataset = ReasoningDataset(
+                            schema_graph=updated.schema_graph, data_graph=updated.data_graph,
+                            ontology_graph=updated.ontology_graph,
+                            kg=native_abox_to_kgraph(saturated), mapping=updated.mapping,
+                            native_abox=saturated, native_schema_store=updated.native_schema_store,
+                            native_schema_file_ids=updated.native_schema_file_ids,
+                        )
+                        use_native_positive_updates = True
+                        rerun_sameas = False
+                        use_incremental_rebuild = False
+                        pending_type_assertions = None
                 if not use_native_gpu_el_loop and rerun_sameas:
                     dataset = _build_reasoning_dataset_from_preprocessed_graph(
                         schema_graph=schema_graph,
@@ -11867,7 +13388,7 @@ def materialize_positive_sufficient_class_inferences(
 
     if final_dataset is not None:
         dataset = final_dataset
-    elif use_native_gpu_el_loop and native_fast_dataset is not None:
+    elif (use_native_gpu_el_loop or use_native_positive_updates) and native_fast_dataset is not None:
         dataset = native_fast_dataset
     elif use_incremental_rebuild:
         dataset = _build_reasoning_dataset_from_preprocessed_graph(
@@ -11936,6 +13457,12 @@ def materialize_positive_sufficient_class_inferences(
             preprocessing_timings=dataset.preprocessing_timings,
             sameas_canonical_map=dataset.sameas_canonical_map,
             sameas_members_by_canonical=dataset.sameas_members_by_canonical,
+            # Keep the immutable parser-global store alive after the native
+            # positive loop publishes its final tensor update.  Subsequent
+            # native preprocessing stages must not fall back merely because
+            # this compatibility-era result wrapper discarded the ID store.
+            native_schema_store=dataset.native_schema_store,
+            native_schema_file_ids=dataset.native_schema_file_ids,
         )
     if native_fast_inferred_assertion_chunks:
         inferred_assertions.extend(
@@ -12087,6 +13614,8 @@ def materialize_negative_class_inferences(
     dataset: ReasoningDataset,
     target_classes: Optional[Sequence[str | URIRef]] = None,
     threshold: float = 0.999,
+    ontology_source=None,
+    explicit_negative_assertions_override: Optional[set[Tuple[Identifier, URIRef]]] = None,
 ) -> NegativeMaterializationResult:
     """
     Materialize a safe native negative class fragment over the current positive closure.
@@ -12110,16 +13639,21 @@ def materialize_negative_class_inferences(
         else None
     )
 
-    explicit_negative_assertions = _collect_explicit_negative_class_assertions(dataset.ontology_graph)
-    disjoint_pairs = _collect_named_disjoint_class_pairs(dataset.ontology_graph)
-    complement_pairs = _collect_named_complement_class_pairs(dataset.ontology_graph)
-    atomic_positive_rules = _collect_atomic_named_class_sufficient_rules(dataset.ontology_graph)
-    contrapositive_rules = _collect_safe_contrapositive_named_class_rules(dataset.ontology_graph)
-    negative_union_bridge_rules = _collect_safe_negative_union_bridge_rules(dataset.ontology_graph)
-    negative_union_reverse_bridge_specs = _collect_safe_negative_union_reverse_bridge_specs(
-        dataset.ontology_graph
+    ontology_source = dataset.ontology_graph if ontology_source is None else ontology_source
+    explicit_negative_assertions = (
+        _collect_explicit_negative_class_assertions(ontology_source)
+        if explicit_negative_assertions_override is None
+        else explicit_negative_assertions_override
     )
-    named_intersection_consequents = _collect_named_intersection_consequents(dataset.ontology_graph)
+    disjoint_pairs = _collect_named_disjoint_class_pairs(ontology_source)
+    complement_pairs = _collect_named_complement_class_pairs(ontology_source)
+    atomic_positive_rules = _collect_atomic_named_class_sufficient_rules(ontology_source)
+    contrapositive_rules = _collect_safe_contrapositive_named_class_rules(ontology_source)
+    negative_union_bridge_rules = _collect_safe_negative_union_bridge_rules(ontology_source)
+    negative_union_reverse_bridge_specs = _collect_safe_negative_union_reverse_bridge_specs(
+        ontology_source
+    )
+    named_intersection_consequents = _collect_named_intersection_consequents(ontology_source)
 
     relevant_class_terms: set[URIRef] = {
         class_term
@@ -12366,6 +13900,188 @@ def materialize_negative_class_inferences(
         inferred_positive_assertions=inferred_positive_assertions,
         blocked_assertions=blocked_assertions,
         conflicting_positive_assertions=conflicting_positive_assertions,
+    )
+
+
+def _materialize_native_negative_id_kernel(
+    dataset: ReasoningDataset,
+    *,
+    explicit_negative_pairs: set[tuple[int, int]],
+    disjoint_pairs: Sequence[tuple[int, int]],
+    complement_pairs: Sequence[tuple[int, int]],
+    positive_rules: Sequence[tuple[int, int]],
+    positive_intersections: Sequence[tuple[tuple[int, ...], int]],
+    negative_bridges: Sequence[tuple[int, int]],
+    negative_reverse_bridges: Sequence[tuple[tuple[int, ...], int]],
+    target_class_ids: Optional[set[int]],
+    threshold: float,
+) -> NegativeMaterializationResult:
+    """Tensor fixpoint for the supported negative fragment over global IDs.
+
+    Only final reporting decodes IDs to RDF terms.  Rule extraction is kept
+    outside this kernel so it can evolve independently toward a fully native
+    TBox compiler.
+    """
+    relevant = set(target_class_ids or ())
+    for node, cls in explicit_negative_pairs:
+        if 0 <= node < dataset.kg.num_nodes:
+            relevant.add(cls)
+    for specs in (disjoint_pairs, complement_pairs, positive_rules, negative_bridges):
+        for left, right in specs:
+            relevant.update((left, right))
+    for members, consequent in (*positive_intersections, *negative_reverse_bridges):
+        relevant.add(consequent)
+        relevant.update(members)
+    class_indices = sorted(index for index in relevant if 0 <= index < len(dataset.mapping.class_terms))
+    if not class_indices:
+        return NegativeMaterializationResult(dataset, [], [], [])
+    rel = {class_id: index for index, class_id in enumerate(class_indices)}
+    pos = (dataset.kg.node_types[:, class_indices] >= threshold).detach().cpu().clone()
+    neg = torch.zeros_like(pos, dtype=torch.bool)
+    for node, cls in explicit_negative_pairs:
+        if node < pos.shape[0] and cls in rel:
+            neg[node, rel[cls]] = True
+
+    def pair_rows(specs):
+        return [(rel[left], rel[right]) for left, right in specs if left in rel and right in rel]
+
+    pairs = [(left, right, False) for left, right in pair_rows(disjoint_pairs)]
+    pairs.extend((left, right, True) for left, right in pair_rows(complement_pairs))
+    rules = pair_rows(positive_rules)
+    bridges = pair_rows(negative_bridges)
+    intersections = [
+        (tuple(rel[item] for item in members), rel[consequent])
+        for members, consequent in positive_intersections
+        if consequent in rel and all(item in rel for item in members)
+    ]
+    reverse_bridges = [
+        (tuple(rel[item] for item in members), rel[consequent])
+        for members, consequent in negative_reverse_bridges
+        if consequent in rel and all(item in rel for item in members)
+    ]
+    changed = True
+    while changed:
+        changed = False
+        for source, target in rules:
+            mask = pos[:, source]
+            if torch.any(mask & ~pos[:, target]).item(): pos[:, target] |= mask; changed = True
+        for members, target in intersections:
+            mask = pos[:, members[0]].clone()
+            for member in members[1:]: mask &= pos[:, member]
+            if torch.any(mask & ~pos[:, target]).item(): pos[:, target] |= mask; changed = True
+        for source, target in bridges:
+            mask = pos[:, source]
+            if torch.any(mask & ~neg[:, target]).item(): neg[:, target] |= mask; changed = True
+        for members, target in reverse_bridges:
+            mask = pos[:, members[0]].clone()
+            for member in members[1:]: mask &= pos[:, member]
+            if torch.any(mask & ~pos[:, target]).item(): pos[:, target] |= mask; changed = True
+        for left, right, complement in pairs:
+            if torch.any(pos[:, left] & ~neg[:, right]).item(): neg[:, right] |= pos[:, left]; changed = True
+            if torch.any(pos[:, right] & ~neg[:, left]).item(): neg[:, left] |= pos[:, right]; changed = True
+            if complement:
+                if torch.any(neg[:, left] & ~pos[:, right]).item(): pos[:, right] |= neg[:, left]; changed = True
+                if torch.any(neg[:, right] & ~pos[:, left]).item(): pos[:, left] |= neg[:, right]; changed = True
+
+    mapping = dataset.mapping
+    blocker = URIRef("urn:dag:blocker:negativeTypeClosure")
+    additions: list[tuple[int, int]] = []
+    inferred: list[tuple[Identifier, URIRef]] = []
+    blocked: list[BlockedClassAssertion] = []
+    conflicts: list[BlockedClassAssertion] = []
+    for col, class_id in enumerate(class_indices):
+        class_term = mapping.class_terms[class_id]
+        include_status = target_class_ids is None or class_id in target_class_ids
+        original = dataset.kg.node_types[:, class_id].detach().cpu() >= threshold
+        positive_nodes = torch.nonzero(pos[:, col], as_tuple=False).flatten().tolist()
+        positive_set = set(positive_nodes)
+        for node in positive_nodes:
+            if not bool(original[node]):
+                additions.append((node, class_id))
+                inferred.append((mapping.node_terms[node], class_term))
+        if include_status:
+            for node in torch.nonzero(neg[:, col], as_tuple=False).flatten().tolist():
+                item = BlockedClassAssertion(mapping.node_terms[node], class_term, blocker)
+                blocked.append(item)
+                if node in positive_set: conflicts.append(item)
+    if additions:
+        dataset = _dataset_with_updated_native_type_indices(
+            dataset,
+            torch.tensor([node for node, _cls in additions], dtype=torch.long),
+            torch.tensor([cls for _node, cls in additions], dtype=torch.long),
+        )
+    unique = lambda items: list({(item.node_term, item.target_class, item.blocker_class): item for item in items}.values())
+    blocked, conflicts = unique(blocked), unique(conflicts)
+    inferred = sorted(dict.fromkeys(inferred), key=lambda item: (str(item[1]), str(item[0])))
+    blocked.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    conflicts.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    return NegativeMaterializationResult(dataset, inferred, blocked, conflicts)
+
+
+def materialize_native_runtime_negative_class_inferences(
+    dataset: ReasoningDataset,
+    *,
+    target_classes: Optional[Sequence[str | URIRef]] = None,
+    threshold: float = 0.999,
+) -> NegativeMaterializationResult:
+    """Run the established negative closure over native schema/data views."""
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
+        raise ValueError("native negative materialization requires a graph-free fastkg dataset")
+    from .native_schema import get_native_schema_maps
+
+    store = dataset.native_schema_store
+    store_mapping = store.abox.mapping
+    schema_maps = get_native_schema_maps(store, schema_file_ids=dataset.native_schema_file_ids)
+    schema_ids = np.asarray(dataset.native_schema_file_ids, dtype=np.int32)
+    mapping = dataset.mapping
+    # ``schema_maps`` uses the parser-global vocabulary.  Iterative graph
+    # compatibility passes may compact the current KGraph vocabulary, so map
+    # only its named rule endpoints once at this boundary.
+    def current_class_id(store_class_id):
+        return mapping.class_to_idx.get(store_mapping.class_terms[store_class_id])
+
+    def pair_ids(pairs):
+        return [
+            (left_id, right_id)
+            for left, right in pairs
+            if (left_id := current_class_id(left)) is not None
+            and (right_id := current_class_id(right)) is not None
+        ]
+
+    negative_type_mask = ~np.isin(store.negative_type_file_ids, schema_ids)
+    explicit_ids = {
+        (node_id, class_idx)
+        for source_id, store_class_id in zip(
+            store.negative_type_sources[negative_type_mask],
+            store.negative_type_class_ids[negative_type_mask],
+        )
+        if (node_id := mapping.node_to_idx.get(store_mapping.node_terms[int(source_id)])) is not None
+        and (class_idx := current_class_id(int(store_class_id))) is not None
+    }
+    def multi_ids(specs):
+        converted = []
+        for members, consequent in specs:
+            consequent_id = current_class_id(consequent)
+            member_ids = tuple(current_class_id(member) for member in members)
+            if consequent_id is not None and member_ids and all(member is not None for member in member_ids):
+                converted.append((member_ids, consequent_id))
+        return converted
+
+    target_ids = None if target_classes is None else {
+        class_idx for target in target_classes
+        if (class_idx := mapping.class_to_idx.get(URIRef(target) if isinstance(target, str) else target)) is not None
+    }
+    return _materialize_native_negative_id_kernel(
+        dataset,
+        explicit_negative_pairs=explicit_ids,
+        disjoint_pairs=pair_ids(schema_maps.negative_disjoint_pairs),
+        complement_pairs=pair_ids(schema_maps.negative_complement_pairs),
+        positive_rules=pair_ids(schema_maps.negative_atomic_rules),
+        positive_intersections=multi_ids(schema_maps.negative_intersection_rules),
+        negative_bridges=pair_ids(schema_maps.negative_union_bridges),
+        negative_reverse_bridges=multi_ids(schema_maps.negative_union_reverse_bridges),
+        target_class_ids=target_ids,
+        threshold=threshold,
     )
 
 
@@ -12623,11 +14339,21 @@ def materialize_stratified_class_inferences(
             category="host_runtime",
         ) as negative_materialization_parent:
             negative_materialization_t0 = perf_counter()
-            negative_materialization_result = materialize_negative_class_inferences(
-                dataset=positive_result.dataset,
-                target_classes=target_classes,
-                threshold=threshold,
-            )
+            if (
+                positive_result.dataset.native_schema_store is not None
+                and positive_result.dataset.native_schema_file_ids is not None
+            ):
+                negative_materialization_result = materialize_native_runtime_negative_class_inferences(
+                    positive_result.dataset,
+                    target_classes=target_classes,
+                    threshold=threshold,
+                )
+            else:
+                negative_materialization_result = materialize_negative_class_inferences(
+                    dataset=positive_result.dataset,
+                    target_classes=target_classes,
+                    threshold=threshold,
+                )
             negative_materialization_elapsed_ms = (
                 perf_counter() - negative_materialization_t0
             ) * 1000.0
@@ -12664,10 +14390,20 @@ def materialize_stratified_class_inferences(
     with profiler.scoped("negative_reasoning", "negative_reasoning", category="host_runtime") as negative_parent:
         negative_t0 = perf_counter()
         if enable_negative_verification:
-            negative_result = materialize_negative_class_blockers(
-                dataset=positive_result.dataset,
-                target_classes=target_classes,
-            )
+            if (
+                positive_result.dataset.native_schema_store is not None
+                and positive_result.dataset.native_schema_file_ids is not None
+            ):
+                negative_result = materialize_native_runtime_negative_class_blockers(
+                    positive_result.dataset,
+                    target_classes=target_classes,
+                    threshold=threshold,
+                )
+            else:
+                negative_result = materialize_negative_class_blockers(
+                    dataset=positive_result.dataset,
+                    target_classes=target_classes,
+                )
         else:
             negative_result = NegativeBlockerResult(
                 dataset=positive_result.dataset,
