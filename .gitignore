@@ -206,6 +206,23 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
+# Lean 4 / Lake
+
+# Downloaded dependencies and build artifacts
+lean/.lake/
+
+# Compiled Lean artifacts outside the build directory
+lean/**/*.olean
+lean/**/*.olean.private
+lean/**/*.olean.server
+lean/**/*.ilean
+lean/**/*.ir
+lean/**/*.trace
+
+# Temporary diagnostic files
+lean/BasicSmokeTest.lean
+lean/SmokeTest.lean
+
 # fastkg sub-project stuff
 fastkg/.venv*
 
