@@ -195,6 +195,7 @@ This means the node fully satisfies the compiled structural requirements for `ex
 .\.venv\Scripts\python.exe -m src.coverage_harness `
   --num-cases 20 --max-attempts 80 `
   --engine-mode stratified --engine-profile gpu-dl `
+  --data-loader both `
   --constructs OWL-EL `
   --device cpu `
   --timeout-seconds 20 `

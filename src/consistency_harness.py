@@ -167,6 +167,127 @@ class GeneratedFragmentCase:
     individuals: List[URIRef]
 
 
+@dataclass(frozen=True)
+class GeneratedCaseLoaderDiagnostics:
+    """Observable loader state for one generated-case engine execution."""
+
+    requested_loader: str
+    selected_loader: str
+    parity_checked: bool = False
+    parity_member_differences: int = 0
+    native_abox_lowering_used: bool = False
+    native_abox_fallback_reasons: Tuple[str, ...] = ()
+
+
+def _normalize_generated_case_loader(data_loader: str) -> str:
+    normalized = data_loader.strip().lower()
+    if normalized not in {"rdflib", "fastkg", "both"}:
+        raise ValueError("data_loader must be one of: rdflib, fastkg, both.")
+    return normalized
+
+
+@contextlib.contextmanager
+def _generated_case_graphs(case: GeneratedFragmentCase, data_loader: str):
+    """Expose generated RDFLib graphs through a selected parser boundary.
+
+    Generation deliberately remains RDFLib-based because it is a convenient
+    AST authoring surface.  A fastkg run serializes only the ephemeral case,
+    reparses it through the production combined-store loader, and then runs
+    the exact shared fastkg graph path used by file-backed GPU-DL execution.
+    """
+    normalized = _normalize_generated_case_loader(data_loader)
+    if normalized == "rdflib":
+        yield case.schema_graph, case.data_graph
+        return
+    with tempfile.TemporaryDirectory(prefix="tensorkg-generated-case-") as temp_dir:
+        schema_path = os.path.join(temp_dir, "schema.ttl")
+        data_path = os.path.join(temp_dir, "data.ttl")
+        case.schema_graph.serialize(destination=schema_path, format="turtle")
+        case.data_graph.serialize(destination=data_path, format="turtle")
+        from .ontology_parse import load_fastkg_combined_graphs
+
+        yield load_fastkg_combined_graphs([schema_path], [data_path])
+
+
+def _native_fallback_diagnostics(engine_result) -> tuple[bool, Tuple[str, ...]]:
+    """Collect dataset and iterative fallback reasons without hiding repeats."""
+    used_native = False
+    reasons: set[str] = set()
+    timings = []
+    dataset = getattr(engine_result, "dataset", None)
+    if dataset is not None:
+        timings.append(getattr(dataset, "preprocessing_timings", None))
+    timings.append(getattr(engine_result, "stratified_final_dataset_timing", None))
+    for timing in timings:
+        if timing is None:
+            continue
+        used_native = used_native or bool(getattr(timing, "used_native_abox_lowering", False))
+        reasons.update(getattr(timing, "native_abox_fallback_reasons", ()) or ())
+    for timing in getattr(engine_result, "stratified_iteration_timings", ()) or ():
+        all_native = getattr(timing, "native_abox_lowering_all_native", None)
+        used_native = used_native or all_native is True
+        reasons.update(getattr(timing, "native_abox_fallback_reasons", ()) or ())
+    return used_native, tuple(sorted(reasons))
+
+
+def run_generated_case_engine_queries(
+    *,
+    case: GeneratedFragmentCase,
+    data_loader: str,
+    **engine_kwargs,
+):
+    """Run a generated case through RDFLib, fastkg, or both parser routes.
+
+    In ``both`` mode the fastkg result is selected for downstream oracle or
+    consistency assessment, while result-set parity is reported separately.
+    This makes an oracle mismatch attributable to either semantic coverage or
+    loader parity rather than conflating the two.
+    """
+    normalized = _normalize_generated_case_loader(data_loader)
+    if normalized in {"fastkg", "both"} and engine_kwargs.get("engine_mode") != "stratified":
+        raise ValueError(
+            "Generated fastkg coverage currently supports engine_mode='stratified' only. "
+            "The admissibility paths still require a mutable compatibility ontology graph; "
+            "use data_loader='rdflib' until that consumer is migrated."
+        )
+
+    def run_one(loader: str):
+        with _generated_case_graphs(case, loader) as (schema_graph, data_graph):
+            return run_engine_queries(
+                schema_graph=schema_graph,
+                data_graph=data_graph,
+                target_classes=case.target_classes,
+                **engine_kwargs,
+            )
+
+    if normalized != "both":
+        result = run_one(normalized)
+        used_native, reasons = _native_fallback_diagnostics(result)
+        return result, GeneratedCaseLoaderDiagnostics(
+            requested_loader=normalized,
+            selected_loader=normalized,
+            native_abox_lowering_used=used_native,
+            native_abox_fallback_reasons=reasons,
+        )
+
+    rdflib_result = run_one("rdflib")
+    fastkg_result = run_one("fastkg")
+    target_terms = set(rdflib_result.members_by_target) | set(fastkg_result.members_by_target)
+    differences = sum(
+        len(rdflib_result.members_by_target.get(target, set()) ^ fastkg_result.members_by_target.get(target, set()))
+        for target in target_terms
+    )
+    used_native, reasons = _native_fallback_diagnostics(fastkg_result)
+    return fastkg_result, GeneratedCaseLoaderDiagnostics(
+        requested_loader="both",
+        selected_loader="fastkg",
+        parity_checked=True,
+        parity_member_differences=differences,
+        native_abox_lowering_used=used_native,
+        native_abox_fallback_reasons=reasons,
+    )
+
+
 @dataclass
 class ConsistencyFailure:
     seed: int
@@ -225,7 +346,16 @@ class HarnessSummary:
     final_emitted_assignment_count: int = 0
     run_settings: Optional[Dict[str, object]] = None
     case_preprocessing_summaries: Optional[Dict[str, str]] = None
+    loader_parity_checked_cases: int = 0
+    loader_parity_mismatch_cases: int = 0
+    loader_parity_member_differences: int = 0
+    fastkg_native_lowering_cases: int = 0
+    fastkg_fallback_reasons: Dict[str, int] = None
     save_root: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.fastkg_fallback_reasons is None:
+            self.fastkg_fallback_reasons = {}
 
 
 def expand_construct_specs(construct_specs: Sequence[str]) -> Tuple[str, ...]:
@@ -389,6 +519,13 @@ def _write_run_summary(summary: HarnessSummary) -> None:
         },
         "run_settings": summary.run_settings,
         "case_preprocessing_summaries": summary.case_preprocessing_summaries,
+        "loader_diagnostics": {
+            "parity_checked_cases": summary.loader_parity_checked_cases,
+            "parity_mismatch_cases": summary.loader_parity_mismatch_cases,
+            "parity_member_differences": summary.loader_parity_member_differences,
+            "fastkg_native_lowering_cases": summary.fastkg_native_lowering_cases,
+            "fastkg_fallback_reasons": summary.fastkg_fallback_reasons,
+        },
         "timings_ms": {
             "generation": summary.generation_elapsed_ms,
             "preprocessing_total": summary.preprocessing_elapsed_ms,
@@ -1284,6 +1421,7 @@ def _collect_consistency_buckets(
     engine_mode: str,
     conflict_policy: str,
     case_dir: Optional[str],
+    data_loader: str,
 ) -> Tuple[
     int,
     int,
@@ -1308,10 +1446,9 @@ def _collect_consistency_buckets(
     int,
 ]:
     include_literals = _case_requires_literals(case)
-    engine_result = run_engine_queries(
-        schema_graph=case.schema_graph,
-        data_graph=case.data_graph,
-        target_classes=case.target_classes,
+    engine_result, loader_diagnostics = run_generated_case_engine_queries(
+        case=case,
+        data_loader=data_loader,
         device=device,
         threshold=threshold,
         include_literals=include_literals,
@@ -1356,6 +1493,20 @@ def _collect_consistency_buckets(
             }
         with open(os.path.join(case_dir, "preprocessing-plan.json"), "w", encoding="utf-8") as handle:
             json.dump(preprocessing_payload, handle, indent=2, sort_keys=True)
+        with open(os.path.join(case_dir, "loader-diagnostics.json"), "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "requested_loader": loader_diagnostics.requested_loader,
+                    "selected_loader": loader_diagnostics.selected_loader,
+                    "parity_checked": loader_diagnostics.parity_checked,
+                    "parity_member_differences": loader_diagnostics.parity_member_differences,
+                    "native_abox_lowering_used": loader_diagnostics.native_abox_lowering_used,
+                    "native_abox_fallback_reasons": list(loader_diagnostics.native_abox_fallback_reasons),
+                },
+                handle,
+                indent=2,
+                sort_keys=True,
+            )
     preprocessing_text = describe_preprocessing_plan(engine_result.dataset.preprocessing_plan)
     preprocessing_lines = [preprocessing_text, f"Engine mode: {engine_mode}"]
     if engine_mode in {"stratified", "filtered_query"}:
@@ -1369,6 +1520,7 @@ def _collect_consistency_buckets(
     preprocessing_summary_text = "\n".join(preprocessing_lines)
 
     merged_graph = _merge_graphs(case.schema_graph, case.data_graph)
+    bucket_graph = engine_result.dataset.ontology_graph or merged_graph
     bucket_stats: Dict[Tuple[str, ...], BucketStats] = {}
     failures: List[ConsistencyFailure] = []
     perfect_scores = 0
@@ -1414,13 +1566,13 @@ def _collect_consistency_buckets(
     for target_class in case.target_classes:
         if engine_mode == "stratified":
             dag = compile_sufficient_condition_dag(
-                engine_result.dataset.ontology_graph,
+                bucket_graph,
                 engine_result.dataset.mapping,
                 target_class,
             )
         else:
             dag = compile_class_to_dag(
-                engine_result.dataset.ontology_graph,
+                bucket_graph,
                 engine_result.dataset.mapping,
                 target_class,
                 augment_property_domain_range=augment_property_domain_range,
@@ -1590,6 +1742,7 @@ def _collect_consistency_buckets(
         necessary_condition_retraction_count,
         closure_blocked_retraction_count,
         final_emitted_assignment_count,
+        loader_diagnostics,
     )
 
 
@@ -1607,9 +1760,11 @@ def run_consistency_harness(
     augment_property_domain_range: Optional[bool] = None,
     engine_mode: str = "query",
     conflict_policy: str = ConflictPolicy.SUPPRESS_DERIVED_KEEP_ASSERTED.value,
+    data_loader: str = "rdflib",
     save_cases: bool = True,
     save_dir: str = os.path.join("data", "runs", "consistency-harness"),
 ) -> HarnessSummary:
+    data_loader = _normalize_generated_case_loader(data_loader)
     generated_cases = 0
     attempts = 0
     seed = start_seed
@@ -1641,6 +1796,11 @@ def run_consistency_harness(
     final_emitted_assignment_count = 0
     merged_bucket_stats: Dict[Tuple[str, ...], BucketStats] = {}
     case_preprocessing_summaries: Dict[str, str] = {}
+    loader_parity_checked_cases = 0
+    loader_parity_mismatch_cases = 0
+    loader_parity_member_differences = 0
+    fastkg_native_lowering_cases = 0
+    fastkg_fallback_reasons: Dict[str, int] = {}
     run_save_root: Optional[str] = None
 
     if save_cases:
@@ -1709,6 +1869,7 @@ def run_consistency_harness(
             case_necessary_condition_retraction_count,
             case_closure_blocked_retraction_count,
             case_final_emitted_assignment_count,
+            case_loader_diagnostics,
         ) = _collect_consistency_buckets(
             case=case,
             threshold=threshold,
@@ -1720,6 +1881,7 @@ def run_consistency_harness(
             engine_mode=engine_mode,
             conflict_policy=conflict_policy,
             case_dir=case_dir,
+            data_loader=data_loader,
         )
 
         total_perfect_scores += perfect_scores
@@ -1744,6 +1906,15 @@ def run_consistency_harness(
         necessary_condition_retraction_count += case_necessary_condition_retraction_count
         closure_blocked_retraction_count += case_closure_blocked_retraction_count
         final_emitted_assignment_count += case_final_emitted_assignment_count
+        if case_loader_diagnostics.parity_checked:
+            loader_parity_checked_cases += 1
+            loader_parity_member_differences += case_loader_diagnostics.parity_member_differences
+            if case_loader_diagnostics.parity_member_differences:
+                loader_parity_mismatch_cases += 1
+        if data_loader in {"fastkg", "both"}:
+            fastkg_native_lowering_cases += int(case_loader_diagnostics.native_abox_lowering_used)
+            for reason in case_loader_diagnostics.native_abox_fallback_reasons:
+                fastkg_fallback_reasons[reason] = fastkg_fallback_reasons.get(reason, 0) + 1
         case_preprocessing_summaries[f"seed-{case.seed:06d}"] = case_preprocessing_summary_text
 
         for bucket_key, bucket in bucket_stats.items():
@@ -1793,6 +1964,7 @@ def run_consistency_harness(
             "start_seed": start_seed,
             "threshold": threshold,
             "device": device,
+            "data_loader": data_loader,
             "materialize_hierarchy": materialize_hierarchy,
             "augment_property_domain_range": augment_property_domain_range,
             "owlready2_reasoner": owlready2_reasoner,
@@ -1802,6 +1974,11 @@ def run_consistency_harness(
             "generator_config": dict(config.__dict__),
         },
         case_preprocessing_summaries=case_preprocessing_summaries,
+        loader_parity_checked_cases=loader_parity_checked_cases,
+        loader_parity_mismatch_cases=loader_parity_mismatch_cases,
+        loader_parity_member_differences=loader_parity_member_differences,
+        fastkg_native_lowering_cases=fastkg_native_lowering_cases,
+        fastkg_fallback_reasons=fastkg_fallback_reasons,
         save_root=run_save_root,
     )
 
@@ -1817,6 +1994,7 @@ def format_harness_summary(summary: HarnessSummary) -> str:
         ordered_keys = [
             "threshold",
             "device",
+            "data_loader",
             "materialize_hierarchy",
             "augment_property_domain_range",
             "owlready2_reasoner",
@@ -1860,6 +2038,22 @@ def format_harness_summary(summary: HarnessSummary) -> str:
     lines.append(f"Perfect scores found: {summary.total_perfect_scores}")
     lines.append(f"Assertions checked: {summary.total_checked_assertions}")
     lines.append(f"Consistency failures: {summary.total_failures}")
+    if summary.loader_parity_checked_cases:
+        lines.append(
+            "Loader parity: "
+            f"checked={summary.loader_parity_checked_cases}, "
+            f"mismatch_cases={summary.loader_parity_mismatch_cases}, "
+            f"member_differences={summary.loader_parity_member_differences}"
+        )
+    if summary.run_settings and summary.run_settings.get("data_loader") in {"fastkg", "both"}:
+        lines.append(
+            "fastkg native ABox lowering: "
+            f"{summary.fastkg_native_lowering_cases}/{summary.generated_cases} cases"
+        )
+        reasons = ", ".join(
+            f"{reason} ({count})" for reason, count in sorted(summary.fastkg_fallback_reasons.items())
+        )
+        lines.append(f"fastkg fallback reasons: {reasons or 'none'}")
     if summary.save_root:
         lines.append(f"Saved cases: {summary.save_root}")
     lines.append("")
@@ -2003,6 +2197,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--threshold", type=float, default=0.999)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
     parser.add_argument(
+        "--data-loader",
+        choices=("rdflib", "fastkg", "both"),
+        default="rdflib",
+        help="Generated-case parser route; `both` checks fastkg member parity before consistency checks.",
+    )
+    parser.add_argument(
         "--engine-mode",
         choices=["query", "filtered_query", "stratified"],
         default="query",
@@ -2093,6 +2293,7 @@ def main() -> None:
         ),
         engine_mode=args.engine_mode,
         conflict_policy=args.conflict_policy,
+        data_loader=args.data_loader,
         save_cases=not args.no_save_cases,
         save_dir=args.save_dir,
     )

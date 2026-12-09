@@ -60,6 +60,13 @@ What it does:
 - compares TensorKG's emitted novel `(node, target)` pairs to Openllet
 - reports precision, recall, false positives, false negatives, and construct buckets
 
+The harness accepts `--data-loader rdflib|fastkg|both`.  `both` runs the same
+generated Turtle case through the legacy and production fastkg shared paths,
+records member-set parity and native-ABox fallback reasons per case, then uses
+the fastkg result for the Openllet comparison.  Native generated coverage is
+currently restricted to `stratified` mode: the admissibility paths still have
+an explicit mutable-compatibility-graph dependency.
+
 This is useful for making bounded statements such as:
 
 - which construct combinations are currently strong

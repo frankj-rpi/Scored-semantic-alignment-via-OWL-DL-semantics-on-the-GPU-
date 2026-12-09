@@ -28,6 +28,7 @@ from .consistency_harness import (
     _save_case_graphs,
     expand_construct_specs,
     generate_random_fragment_case,
+    run_generated_case_engine_queries,
 )
 from .ontology_parse import ConflictPolicy, compile_class_to_dag, compile_sufficient_condition_dag
 from .oracle_compare import (
@@ -102,6 +103,11 @@ class CoverageSummary:
     base_consistency_check_elapsed_ms: float
     bucket_stats: Dict[Tuple[str, ...], CoverageBucketStats]
     run_settings: Dict[str, object]
+    loader_parity_checked_cases: int = 0
+    loader_parity_mismatch_cases: int = 0
+    loader_parity_member_differences: int = 0
+    fastkg_native_lowering_cases: int = 0
+    fastkg_fallback_reasons: Dict[str, int] = field(default_factory=dict)
     save_root: Optional[str] = None
 
 
@@ -214,6 +220,7 @@ def run_coverage_harness(
     config: FragmentGeneratorConfig,
     engine_mode: str,
     engine_profile: str = DEFAULT_ENGINE_PROFILE,
+    data_loader: str = "rdflib",
     threshold: float = 0.999,
     device: str = "cpu",
     materialize_hierarchy: Optional[bool] = None,
@@ -226,6 +233,9 @@ def run_coverage_harness(
     save_dir: str = os.path.join("data", "runs", "coverage-harness"),
 ) -> CoverageSummary:
     engine_mode = engine_mode.strip().lower()
+    data_loader = data_loader.strip().lower()
+    if data_loader not in {"rdflib", "fastkg", "both"}:
+        raise ValueError("data_loader must be one of: rdflib, fastkg, both.")
     normalized_profile = normalize_engine_profile_name(engine_profile)
     ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
         reasoner_name="openllet",
@@ -269,6 +279,11 @@ def run_coverage_harness(
     base_consistency_check_elapsed_ms = 0.0
     merged_bucket_stats: Dict[Tuple[str, ...], CoverageBucketStats] = {}
     total_query_true_positives = 0
+    loader_parity_checked_cases = 0
+    loader_parity_mismatch_cases = 0
+    loader_parity_member_differences = 0
+    fastkg_native_lowering_cases = 0
+    fastkg_fallback_reasons: Dict[str, int] = {}
 
     run_save_root: Optional[str] = None
     if save_cases:
@@ -292,6 +307,38 @@ def run_coverage_harness(
             if error:
                 base_consistency_error_cases += 1
                 continue
+            continue
+
+        # Owlready2/HermiT is a fast generation filter, but it can omit OWL 2
+        # negative-property assertion semantics.  The coverage oracle itself
+        # is Openllet, so certify the base ontology with that same reasoner
+        # before asking it any entailment questions.  Without this gate, an
+        # inconsistent generated ontology makes Openllet reject the entire
+        # case during `precomputeInferences`, turning a generation flaw into
+        # an opaque oracle error.
+        base_oracle_consistency = run_owlapi_reasoner_assertion_consistency_checks(
+            merged_graph,
+            (),
+            backend_name="openllet",
+            reasoner_name="openllet",
+            owlapi_home=owlapi_home,
+            timeout_seconds=timeout_seconds,
+            batch_mode=True,
+        )
+        oracle_elapsed_ms += base_oracle_consistency.elapsed_ms
+        if base_oracle_consistency.status != "ok":
+            # Some Openllet versions surface a base inconsistency as an
+            # exception instead of returning `isConsistent() == false`.
+            # It is still an ordinary rejected generated case, not an oracle
+            # infrastructure failure.
+            if "InconsistentOntologyException" in (base_oracle_consistency.error or ""):
+                continue
+            if base_oracle_consistency.status == "timeout":
+                oracle_timeout_cases += 1
+            else:
+                oracle_error_cases += 1
+            continue
+        if not base_oracle_consistency.batch_consistent:
             continue
 
         generated_cases += 1
@@ -325,10 +372,9 @@ def run_coverage_harness(
 
         include_literals = _case_requires_literals(case)
         engine_t0 = perf_counter()
-        engine_result = run_engine_queries(
-            schema_graph=case.schema_graph,
-            data_graph=case.data_graph,
-            target_classes=case.target_classes,
+        engine_result, loader_diagnostics = run_generated_case_engine_queries(
+            case=case,
+            data_loader=data_loader,
             device=device,
             threshold=threshold,
             include_literals=include_literals,
@@ -356,6 +402,30 @@ def run_coverage_harness(
             enable_super_dag=enable_super_dag,
         )
         engine_elapsed_ms += (perf_counter() - engine_t0) * 1000.0
+        if loader_diagnostics.parity_checked:
+            loader_parity_checked_cases += 1
+            loader_parity_member_differences += loader_diagnostics.parity_member_differences
+            if loader_diagnostics.parity_member_differences:
+                loader_parity_mismatch_cases += 1
+        if data_loader in {"fastkg", "both"}:
+            fastkg_native_lowering_cases += int(loader_diagnostics.native_abox_lowering_used)
+            for reason in loader_diagnostics.native_abox_fallback_reasons:
+                fastkg_fallback_reasons[reason] = fastkg_fallback_reasons.get(reason, 0) + 1
+        if case_dir is not None:
+            with open(os.path.join(case_dir, "loader-diagnostics.json"), "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "requested_loader": loader_diagnostics.requested_loader,
+                        "selected_loader": loader_diagnostics.selected_loader,
+                        "parity_checked": loader_diagnostics.parity_checked,
+                        "parity_member_differences": loader_diagnostics.parity_member_differences,
+                        "native_abox_lowering_used": loader_diagnostics.native_abox_lowering_used,
+                        "native_abox_fallback_reasons": list(loader_diagnostics.native_abox_fallback_reasons),
+                    },
+                    handle,
+                    indent=2,
+                    sort_keys=True,
+                )
 
         ontology_graph = aggregate_rdflib_graphs((case.schema_graph, case.data_graph))
         candidate_terms = _collect_candidate_terms(case.data_graph)
@@ -548,7 +618,11 @@ def run_coverage_harness(
         fp_examples_for_case: List[CoverageExample] = []
         fn_examples_for_case: List[CoverageExample] = []
 
-        dataset_graph = engine_result.dataset.ontology_graph if engine_result.dataset is not None else ontology_graph
+        dataset_graph = (
+            engine_result.dataset.ontology_graph
+            if engine_result.dataset is not None and engine_result.dataset.ontology_graph is not None
+            else ontology_graph
+        )
         dataset_mapping = engine_result.dataset.mapping if engine_result.dataset is not None else None
 
         for target_class in case.target_classes:
@@ -667,6 +741,7 @@ def run_coverage_harness(
             "device": device,
             "engine_mode": engine_mode,
             "engine_profile": normalized_profile,
+            "data_loader": data_loader,
             "materialize_hierarchy": materialize_hierarchy,
             "augment_property_domain_range": augment_property_domain_range,
             "owlready2_reasoner": owlready2_reasoner,
@@ -676,6 +751,11 @@ def run_coverage_harness(
             "save_dir": save_dir,
             "generator_config": dict(config.__dict__),
         },
+        loader_parity_checked_cases=loader_parity_checked_cases,
+        loader_parity_mismatch_cases=loader_parity_mismatch_cases,
+        loader_parity_member_differences=loader_parity_member_differences,
+        fastkg_native_lowering_cases=fastkg_native_lowering_cases,
+        fastkg_fallback_reasons=fastkg_fallback_reasons,
         save_root=run_save_root,
     )
 
@@ -685,6 +765,7 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
     lines.append("=== Coverage Harness ===")
     lines.append(f"Engine mode: {summary.engine_mode}")
     lines.append(f"Engine profile: {summary.engine_profile}")
+    lines.append(f"Data loader: {summary.run_settings.get('data_loader', 'rdflib')}")
     lines.append(f"Oracle backend: {summary.oracle_backend}")
     lines.append(f"Oracle timeout: {summary.timeout_seconds:.1f} s")
     lines.append(f"Requested cases: {summary.requested_cases}")
@@ -694,6 +775,22 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
     lines.append(f"Oracle-completed cases: {summary.oracle_completed_cases}")
     lines.append(f"Oracle timeouts: {summary.oracle_timeout_cases}")
     lines.append(f"Oracle errors: {summary.oracle_error_cases}")
+    if summary.loader_parity_checked_cases:
+        lines.append(
+            "Loader parity: "
+            f"checked={summary.loader_parity_checked_cases}, "
+            f"mismatch_cases={summary.loader_parity_mismatch_cases}, "
+            f"member_differences={summary.loader_parity_member_differences}"
+        )
+    if summary.run_settings.get("data_loader") in {"fastkg", "both"}:
+        lines.append(
+            "fastkg native ABox lowering: "
+            f"{summary.fastkg_native_lowering_cases}/{summary.generated_cases} cases"
+        )
+        reasons = ", ".join(
+            f"{reason} ({count})" for reason, count in sorted(summary.fastkg_fallback_reasons.items())
+        )
+        lines.append(f"fastkg fallback reasons: {reasons or 'none'}")
     lines.append(f"Engine novel pairs: {summary.total_engine_pairs}")
     lines.append(f"Oracle novel pairs: {summary.total_oracle_pairs}")
     if summary.engine_mode == "stratified":
@@ -813,6 +910,13 @@ def _write_run_summary(summary: CoverageSummary) -> None:
             "oracle": summary.oracle_elapsed_ms,
         },
         "run_settings": summary.run_settings,
+        "loader_diagnostics": {
+            "parity_checked_cases": summary.loader_parity_checked_cases,
+            "parity_mismatch_cases": summary.loader_parity_mismatch_cases,
+            "parity_member_differences": summary.loader_parity_member_differences,
+            "fastkg_native_lowering_cases": summary.fastkg_native_lowering_cases,
+            "fastkg_fallback_reasons": summary.fastkg_fallback_reasons,
+        },
         "buckets": {
             _format_bucket_key(bucket_key): {
                 "engine_pairs": bucket.engine_pairs,
@@ -921,6 +1025,12 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--engine-mode", choices=["stratified", "admissibility", "filtered_admissibility"], default="stratified")
     parser.add_argument("--engine-profile", default=DEFAULT_ENGINE_PROFILE)
+    parser.add_argument(
+        "--data-loader",
+        choices=("rdflib", "fastkg", "both"),
+        default="rdflib",
+        help="Generated-case parser route; `both` checks fastkg member parity before Openllet coverage.",
+    )
     parser.add_argument("--threshold", type=float, default=0.999)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
@@ -961,6 +1071,7 @@ def main() -> None:
         config=config,
         engine_mode=args.engine_mode,
         engine_profile=args.engine_profile,
+        data_loader=args.data_loader,
         threshold=args.threshold,
         device=args.device,
         owlready2_reasoner=args.owlready2_reasoner,
