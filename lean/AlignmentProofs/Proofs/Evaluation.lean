@@ -1,74 +1,63 @@
-
 import AlignmentProofs.OWL.Semantics
 import AlignmentProofs.TensorKG.Evaluation
+import AlignmentProofs.TensorKG.State
+import AlignmentProofs.TensorKG.Expr
 
 namespace AlignmentProofs.Proofs
 
 open AlignmentProofs.OWL
 open AlignmentProofs.TensorKG
 
--- All positive information in the state is valid
--- in the given interpretation.
+-- Every established score and relationship is
+-- semantically valid in the given interpretation.
 def StateSound (s : State) (I : Interpretation) : Prop :=
-  (∀ a c, s.cls a c = true →
-    I.cls c (I.ind a)) ∧
+  (∀ a c, s.score a c = true →
+    denotes I c (I.ind a)) ∧
   (∀ r a b, s.rel r a b = true →
     I.rel r (I.ind a) (I.ind b))
 
--- Expression evaluation is a sound under-approximation
--- of the model-theoretic interpretation.
+-- Computational expression evaluation establishes
+-- membership in the corresponding OWL expression.
 theorem eval_sound
     (s : State)
     (I : Interpretation)
     (hs : StateSound s I)
-    (c : ClassExpr)
+    (p : ComputeExpr)
     (a : IndividualId) :
-    eval s c a = true →
-    denotes I c (I.ind a) := by
-  induction c generalizing a with
-  | named c =>
+    eval s p a = true →
+    denotes I p.toOWL (I.ind a) := by
+  induction p generalizing a with
+
+  | atomic c =>
       exact hs.1 a c
 
-  | top =>
-      intro _
-      trivial
-
-  | bottom =>
-      simp [eval]
-
-  | inter c d ihc ihd =>
+  | inter p q ihp ihq =>
       intro h
       have h' :
-          eval s c a = true ∧
-          eval s d a = true := by
+          eval s p a = true ∧
+          eval s q a = true := by
         simpa [eval] using h
-      exact ⟨ihc a h'.1, ihd a h'.2⟩
+      exact ⟨ihp a h'.1, ihq a h'.2⟩
 
-  | union c d ihc ihd =>
+  | union p q ihp ihq =>
       intro h
       have h' :
-          eval s c a = true ∨
-          eval s d a = true := by
+          eval s p a = true ∨
+          eval s q a = true := by
         simpa [eval] using h
       cases h' with
-      | inl hc => exact Or.inl (ihc a hc)
-      | inr hd => exact Or.inr (ihd a hd)
+      | inl hp => exact Or.inl (ihp a hp)
+      | inr hq => exact Or.inr (ihq a hq)
 
-  | some r c ih =>
+  | existsRestriction r p ih =>
       intro h
       change s.individuals.any
-        (fun b => s.rel r a b && eval s c b) = true at h
+        (fun b => s.rel r a b && eval s p b) = true at h
       obtain ⟨b, _, hb⟩ := List.any_eq_true.mp h
       have hb' :
           s.rel r a b = true ∧
-          eval s c b = true := by
+          eval s p b = true := by
         simpa using hb
       exact ⟨I.ind b, hs.2 r a b hb'.1, ih b hb'.2⟩
-
-  | compl c ih =>
-      simp [eval]
-
-  | all r c ih =>
-      simp [eval]
 
 end AlignmentProofs.Proofs

@@ -1,27 +1,25 @@
-import AlignmentProofs.OWL.Syntax
 import AlignmentProofs.TensorKG.State
+import AlignmentProofs.TensorKG.Expr
 
 namespace AlignmentProofs.TensorKG
 
 open AlignmentProofs.OWL
 
--- Conservative evaluation of class membership.
+-- Evaluate a computational expression against
+-- the current reasoning state.
 def eval (s : State) :
-    ClassExpr → IndividualId → Bool
-  | .named c, a => s.cls a c
-  | .top, _ => true
-  | .bottom, _ => false
-  | .inter c d, a =>
-      eval s c a && eval s d a
-  | .union c d, a =>
-      eval s c a || eval s d a
-  | .some r c, a =>
-      s.individuals.any
-        (fun b => s.rel r a b && eval s c b)
+    ComputeExpr → IndividualId → Bool
+  | .atomic c, a =>
+      s.score a c
 
-  -- Unsupported evaluation cases.
-  -- False means "not established", not logical falsity.
-  | .compl _, _ => false
-  | .all _ _, _ => false
+  | .inter p q, a =>
+      eval s p a && eval s q a
+
+  | .union p q, a =>
+      eval s p a || eval s q a
+
+  | .existsRestriction r p, a =>
+      s.individuals.any
+        (fun b => s.rel r a b && eval s p b)
 
 end AlignmentProofs.TensorKG
