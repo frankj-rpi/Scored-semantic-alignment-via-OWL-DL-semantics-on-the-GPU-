@@ -400,6 +400,35 @@ class NormalizedSufficientRuleSet:
     skipped_axioms: List[str]
 
 
+@dataclass(frozen=True)
+class SignedExpressionLiteral:
+    """One monotone fact over a canonical named or virtual expression atom."""
+
+    atom: URIRef
+    positive: bool
+
+
+@dataclass(frozen=True)
+class SignedExpressionRule:
+    """A conjunction of established signed facts implying one signed fact."""
+
+    body: Tuple[SignedExpressionLiteral, ...]
+    head: SignedExpressionLiteral
+    source_kind: str
+
+
+@dataclass(frozen=True)
+class SignedExpressionRuleSet:
+    """Demand-closable Boolean expression program before tensor lowering.
+
+    Virtual atom IRIs deliberately use the existing structural helper identity
+    scheme.  They are expression predicates, never fresh ABox individuals.
+    """
+
+    rules: Tuple[SignedExpressionRule, ...]
+    virtual_atoms: Tuple[URIRef, ...]
+
+
 @dataclass
 class PreprocessingPassDecision:
     name: str
@@ -8549,17 +8578,17 @@ def describe_owl_expression(
 
     one_of_head = ontology_graph.value(expr, OWL.oneOf)
     if isinstance(one_of_head, BNode):
-        members = [describe_owl_expression(ontology_graph, member) for member in Collection(ontology_graph, one_of_head)]
+        members = [describe_owl_expression(ontology_graph, member) for member in _rdf_list_members(ontology_graph, one_of_head)]
         return "oneOf(" + ", ".join(members) + ")"
 
     union_head = ontology_graph.value(expr, OWL.unionOf)
     if isinstance(union_head, BNode):
-        members = [describe_owl_expression(ontology_graph, member) for member in Collection(ontology_graph, union_head)]
+        members = [describe_owl_expression(ontology_graph, member) for member in _rdf_list_members(ontology_graph, union_head)]
         return "union(" + ", ".join(members) + ")"
 
     intersection_head = ontology_graph.value(expr, OWL.intersectionOf)
     if isinstance(intersection_head, BNode):
-        members = [describe_owl_expression(ontology_graph, member) for member in Collection(ontology_graph, intersection_head)]
+        members = [describe_owl_expression(ontology_graph, member) for member in _rdf_list_members(ontology_graph, intersection_head)]
         return "intersection(" + ", ".join(members) + ")"
 
     complement_target = ontology_graph.value(expr, OWL.complementOf)
@@ -8627,6 +8656,346 @@ def _anonymous_class_helper_term(expr: Identifier, rendered_expr: Optional[str] 
     rendered = rendered_expr if rendered_expr is not None else repr(expr)
     digest = hashlib.sha1(rendered.encode("utf-8")).hexdigest()
     return URIRef(f"urn:dag:anon-class:{digest}")
+
+
+def compile_signed_boolean_expression_rules(
+    ontology_graph: Graph,
+) -> SignedExpressionRuleSet:
+    """Compile the bounded Boolean signed fragment into canonical rules.
+
+    This is deliberately an IR-only migration step.  The existing named-ID
+    negative kernel remains the production executor until its target-scoped
+    lowering consumes these rules.  Keeping extraction separate lets the
+    RDFLib compatibility reader and fastkg-backed reader share exactly the
+    same structural semantics.
+    """
+    rules: set[SignedExpressionRule] = set()
+    virtual_atoms: set[URIRef] = set()
+
+    def atom(expr: Identifier) -> URIRef | None:
+        if isinstance(expr, URIRef) and not _is_datatype_term(expr):
+            return expr
+        if not isinstance(expr, BNode):
+            return None
+        rendered = describe_owl_expression(ontology_graph, expr)
+        helper = _anonymous_class_helper_term(expr, rendered_expr=rendered)
+        virtual_atoms.add(helper)
+        return helper
+
+    def add(body, head, kind: str) -> None:
+        ordered = tuple(sorted(set(body), key=lambda item: (str(item.atom), item.positive)))
+        rules.add(SignedExpressionRule(ordered, head, kind))
+
+    visited: set[Identifier] = set()
+    def compile_expr(expr: Identifier) -> URIRef | None:
+        result = atom(expr)
+        if result is None or expr in visited or not isinstance(expr, BNode):
+            return result
+        visited.add(expr)
+        complement = ontology_graph.value(expr, OWL.complementOf)
+        if complement is not None and (child := compile_expr(complement)) is not None:
+            add((SignedExpressionLiteral(result, True),), SignedExpressionLiteral(child, False), "complement")
+            add((SignedExpressionLiteral(result, False),), SignedExpressionLiteral(child, True), "complement")
+            add((SignedExpressionLiteral(child, True),), SignedExpressionLiteral(result, False), "complement")
+            add((SignedExpressionLiteral(child, False),), SignedExpressionLiteral(result, True), "complement")
+        for predicate, kind in ((OWL.intersectionOf, "intersection"), (OWL.unionOf, "union")):
+            head = ontology_graph.value(expr, predicate)
+            if not isinstance(head, BNode):
+                continue
+            children = tuple(child for member in _rdf_list_members(ontology_graph, head) if (child := compile_expr(member)) is not None)
+            if not children:
+                continue
+            if kind == "intersection":
+                add(tuple(SignedExpressionLiteral(child, True) for child in children), SignedExpressionLiteral(result, True), kind)
+                for child in children:
+                    add((SignedExpressionLiteral(result, True),), SignedExpressionLiteral(child, True), kind)
+                    add((SignedExpressionLiteral(child, False),), SignedExpressionLiteral(result, False), kind)
+            else:
+                for child in children:
+                    add((SignedExpressionLiteral(child, True),), SignedExpressionLiteral(result, True), kind)
+                    add((SignedExpressionLiteral(result, False),), SignedExpressionLiteral(child, False), kind)
+                add(tuple(SignedExpressionLiteral(child, False) for child in children), SignedExpressionLiteral(result, False), kind)
+                for child in children:
+                    add(
+                        (SignedExpressionLiteral(result, True),) + tuple(SignedExpressionLiteral(other, False) for other in children if other != child),
+                        SignedExpressionLiteral(child, True),
+                        kind,
+                    )
+        return result
+
+    for left, predicate, right in ontology_graph:
+        if predicate not in {RDFS.subClassOf, OWL.equivalentClass}:
+            continue
+        left_atom, right_atom = compile_expr(left), compile_expr(right)
+        if left_atom is None or right_atom is None:
+            continue
+        add((SignedExpressionLiteral(left_atom, True),), SignedExpressionLiteral(right_atom, True), "subclass")
+        add((SignedExpressionLiteral(right_atom, False),), SignedExpressionLiteral(left_atom, False), "contrapositive")
+        if predicate == OWL.equivalentClass:
+            add((SignedExpressionLiteral(right_atom, True),), SignedExpressionLiteral(left_atom, True), "equivalent")
+            add((SignedExpressionLiteral(left_atom, False),), SignedExpressionLiteral(right_atom, False), "equivalent-contrapositive")
+    # Disjointness is a signed Boolean rule, not merely a named-class special
+    # case: positive membership in either side establishes nonmembership in
+    # the other.  Expression-shaped sides are supported whenever their
+    # Boolean structure is handled above.
+    for left, _predicate, right in ontology_graph.triples((None, OWL.disjointWith, None)):
+        left_atom, right_atom = compile_expr(left), compile_expr(right)
+        if left_atom is None or right_atom is None:
+            continue
+        add((SignedExpressionLiteral(left_atom, True),), SignedExpressionLiteral(right_atom, False), "disjoint")
+        add((SignedExpressionLiteral(right_atom, True),), SignedExpressionLiteral(left_atom, False), "disjoint")
+    return SignedExpressionRuleSet(
+        rules=tuple(sorted(rules, key=repr)),
+        virtual_atoms=tuple(sorted(virtual_atoms, key=str)),
+    )
+
+
+def collect_signed_expression_dependency_closure(
+    rule_set: SignedExpressionRuleSet,
+    target_atoms: Sequence[URIRef],
+) -> Tuple[SignedExpressionLiteral, ...]:
+    """Return only signed literals that can contribute to requested targets."""
+    reverse: Dict[SignedExpressionLiteral, List[SignedExpressionRule]] = defaultdict(list)
+    for rule in rule_set.rules:
+        reverse[rule.head].append(rule)
+    pending = [
+        SignedExpressionLiteral(atom, polarity)
+        for atom in target_atoms
+        for polarity in (True, False)
+    ]
+    closure: set[SignedExpressionLiteral] = set()
+    while pending:
+        literal = pending.pop()
+        if literal in closure:
+            continue
+        closure.add(literal)
+        for rule in reverse.get(literal, ()):
+            pending.extend(rule.body)
+    return tuple(sorted(closure, key=lambda item: (str(item.atom), item.positive)))
+
+
+def materialize_signed_boolean_expression_inferences(
+    *,
+    dataset: ReasoningDataset,
+    target_classes: Optional[Sequence[str | URIRef]] = None,
+    threshold: float = 0.999,
+    ontology_source=None,
+    explicit_negative_assertions_override: Optional[set[Tuple[Identifier, URIRef]]] = None,
+) -> NegativeMaterializationResult:
+    """Materialize the supported signed Boolean fragment in a local two-plane IR.
+
+    The virtual expression atoms are intentionally local to this pass.  This
+    retains a stable KGraph vocabulary and makes compilation demand-driven:
+    only literals backwards-reachable from the requested targets have a
+    column.  Named positive conclusions are written back to ``node_types``;
+    negative conclusions become blocker/conflict status without explosion.
+    """
+    ontology_source = dataset.ontology_graph if ontology_source is None else ontology_source
+    if ontology_source is None:
+        return NegativeMaterializationResult(dataset, [], [], [])
+    rule_set = compile_signed_boolean_expression_rules(ontology_source)
+    if not rule_set.rules:
+        return NegativeMaterializationResult(dataset, [], [], [])
+    targets = (
+        tuple(URIRef(term) if isinstance(term, str) else term for term in target_classes)
+        if target_classes is not None
+        else tuple(
+            atom for rule in rule_set.rules for atom in (rule.head.atom, *(part.atom for part in rule.body))
+            if atom in dataset.mapping.class_to_idx
+        )
+    )
+    targets = tuple(dict.fromkeys(targets))
+    if not targets:
+        return NegativeMaterializationResult(dataset, [], [], [])
+    active_literals = collect_signed_expression_dependency_closure(rule_set, targets)
+    active_atoms = tuple(sorted({literal.atom for literal in active_literals}, key=str))
+    atom_column = {atom: index for index, atom in enumerate(active_atoms)}
+    active = set(active_literals)
+    rules = [
+        rule for rule in rule_set.rules
+        if rule.head in active and all(part in active for part in rule.body)
+    ]
+    if not rules:
+        return NegativeMaterializationResult(dataset, [], [], [])
+
+    pos = torch.zeros((dataset.kg.num_nodes, len(active_atoms)), dtype=torch.bool)
+    neg = torch.zeros_like(pos)
+    for atom, column in atom_column.items():
+        class_idx = dataset.mapping.class_to_idx.get(atom)
+        if class_idx is not None:
+            pos[:, column] = dataset.kg.node_types[:, class_idx].detach().cpu() >= threshold
+    explicit_negative_assertions = (
+        _collect_explicit_negative_class_assertions(ontology_source)
+        if explicit_negative_assertions_override is None
+        else explicit_negative_assertions_override
+    )
+    for node_term, class_term in explicit_negative_assertions:
+        node_idx = dataset.mapping.node_to_idx.get(node_term)
+        column = atom_column.get(class_term)
+        if node_idx is not None and column is not None:
+            neg[node_idx, column] = True
+
+    changed = True
+    while changed:
+        changed = False
+        for rule in rules:
+            mask = torch.ones(dataset.kg.num_nodes, dtype=torch.bool)
+            for literal in rule.body:
+                plane = pos if literal.positive else neg
+                mask &= plane[:, atom_column[literal.atom]]
+            target_plane = pos if rule.head.positive else neg
+            target_column = atom_column[rule.head.atom]
+            if torch.any(mask & ~target_plane[:, target_column]).item():
+                target_plane[:, target_column] |= mask
+                changed = True
+
+    target_set = set(targets)
+    additions: list[tuple[int, int]] = []
+    inferred: list[tuple[Identifier, URIRef]] = []
+    blocked: list[BlockedClassAssertion] = []
+    conflicts: list[BlockedClassAssertion] = []
+    blocker = URIRef("urn:dag:blocker:signedExpressionClosure")
+    for atom, column in atom_column.items():
+        class_idx = dataset.mapping.class_to_idx.get(atom)
+        if class_idx is None:
+            continue
+        original = dataset.kg.node_types[:, class_idx].detach().cpu() >= threshold
+        for node_idx in torch.nonzero(pos[:, column], as_tuple=False).flatten().tolist():
+            if not bool(original[node_idx]):
+                additions.append((node_idx, class_idx))
+                inferred.append((dataset.mapping.node_terms[node_idx], atom))
+        if atom in target_set:
+            positive_nodes = set(torch.nonzero(pos[:, column], as_tuple=False).flatten().tolist())
+            for node_idx in torch.nonzero(neg[:, column], as_tuple=False).flatten().tolist():
+                item = BlockedClassAssertion(dataset.mapping.node_terms[node_idx], atom, blocker)
+                blocked.append(item)
+                if node_idx in positive_nodes:
+                    conflicts.append(item)
+    if additions:
+        dataset = _dataset_with_updated_native_type_indices(
+            dataset,
+            torch.tensor([node for node, _class in additions], dtype=torch.long),
+            torch.tensor([class_id for _node, class_id in additions], dtype=torch.long),
+        )
+    unique = lambda items: list({(item.node_term, item.target_class, item.blocker_class): item for item in items}.values())
+    blocked, conflicts = unique(blocked), unique(conflicts)
+    inferred = sorted(dict.fromkeys(inferred), key=lambda item: (str(item[1]), str(item[0])))
+    blocked.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    conflicts.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    return NegativeMaterializationResult(dataset, inferred, blocked, conflicts)
+
+
+def materialize_native_signed_boolean_expression_inferences(
+    *,
+    dataset: ReasoningDataset,
+    target_classes: Optional[Sequence[str | URIRef]] = None,
+    threshold: float = 0.999,
+) -> NegativeMaterializationResult:
+    """Run fastkg's ID-native signed Boolean program over a local two-plane IR."""
+    if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
+        raise ValueError("native signed materialization requires a fastkg schema store")
+    from .native_schema import compile_native_signed_boolean_expression_rules
+
+    store = dataset.native_schema_store
+    store_mapping = store.abox.mapping
+    rule_set = compile_native_signed_boolean_expression_rules(
+        store, schema_file_ids=dataset.native_schema_file_ids
+    )
+    if not rule_set.rules:
+        return NegativeMaterializationResult(dataset, [], [], [])
+    mapping = dataset.mapping
+    target_terms = (
+        tuple(URIRef(item) if isinstance(item, str) else item for item in target_classes)
+        if target_classes is not None else tuple(mapping.class_terms)
+    )
+    target_current_ids = {mapping.class_to_idx[item] for item in target_terms if item in mapping.class_to_idx}
+    if not target_current_ids:
+        return NegativeMaterializationResult(dataset, [], [], [])
+
+    # Translate only named endpoints across a possible post-preprocessing
+    # compacted current vocabulary.  Virtual atom IDs remain opaque integers.
+    def current_atom(native_atom: int):
+        if native_atom >= len(store_mapping.class_terms):
+            return ("virtual", native_atom)
+        term = store_mapping.class_terms[native_atom]
+        current = mapping.class_to_idx.get(term)
+        return None if current is None else ("named", current)
+
+    converted = []
+    for rule in rule_set.rules:
+        head_atom = current_atom(rule.head.atom_id)
+        body = [(current_atom(part.atom_id), part.positive) for part in rule.body]
+        if head_atom is None or any(atom is None for atom, _positive in body):
+            continue
+        converted.append((tuple(body), (head_atom, rule.head.positive)))
+    target_literals = {("named", class_id, polarity) for class_id in target_current_ids for polarity in (True, False)}
+    reverse: dict[tuple, list[tuple]] = defaultdict(list)
+    for body, head in converted:
+        reverse[(head[0][0], head[0][1], head[1])].append((body, head))
+    active: set[tuple] = set()
+    pending = list(target_literals)
+    while pending:
+        literal = pending.pop()
+        if literal in active:
+            continue
+        active.add(literal)
+        for body, _head in reverse.get(literal, ()):
+            pending.extend((atom[0], atom[1], polarity) for atom, polarity in body)
+    active_atoms = sorted({(kind, value) for kind, value, _polarity in active})
+    columns = {atom: index for index, atom in enumerate(active_atoms)}
+    rules = [
+        (body, head) for body, head in converted
+        if (head[0][0], head[0][1], head[1]) in active
+        and all((atom[0], atom[1], polarity) in active for atom, polarity in body)
+    ]
+    pos = torch.zeros((dataset.kg.num_nodes, len(active_atoms)), dtype=torch.bool)
+    neg = torch.zeros_like(pos)
+    for (kind, class_id), column in columns.items():
+        if kind == "named":
+            pos[:, column] = dataset.kg.node_types[:, class_id].detach().cpu() >= threshold
+    changed = True
+    while changed:
+        changed = False
+        for body, head in rules:
+            mask = torch.ones(dataset.kg.num_nodes, dtype=torch.bool)
+            for atom, polarity in body:
+                mask &= (pos if polarity else neg)[:, columns[atom]]
+            target = pos if head[1] else neg
+            column = columns[head[0]]
+            if torch.any(mask & ~target[:, column]).item():
+                target[:, column] |= mask
+                changed = True
+    additions: list[tuple[int, int]] = []
+    inferred: list[tuple[Identifier, URIRef]] = []
+    blocked: list[BlockedClassAssertion] = []
+    conflicts: list[BlockedClassAssertion] = []
+    blocker = URIRef("urn:dag:blocker:nativeSignedExpressionClosure")
+    for class_id in target_current_ids:
+        atom = ("named", class_id)
+        if atom not in columns:
+            continue
+        column = columns[atom]
+        original = dataset.kg.node_types[:, class_id].detach().cpu() >= threshold
+        positive_nodes = set(torch.nonzero(pos[:, column], as_tuple=False).flatten().tolist())
+        for node in positive_nodes:
+            if not bool(original[node]):
+                additions.append((node, class_id))
+                inferred.append((mapping.node_terms[node], mapping.class_terms[class_id]))
+        for node in torch.nonzero(neg[:, column], as_tuple=False).flatten().tolist():
+            item = BlockedClassAssertion(mapping.node_terms[node], mapping.class_terms[class_id], blocker)
+            blocked.append(item)
+            if node in positive_nodes:
+                conflicts.append(item)
+    if additions:
+        dataset = _dataset_with_updated_native_type_indices(
+            dataset,
+            torch.tensor([node for node, _class in additions], dtype=torch.long),
+            torch.tensor([class_id for _node, class_id in additions], dtype=torch.long),
+        )
+    unique = lambda items: list({(item.node_term, item.target_class, item.blocker_class): item for item in items}.values())
+    blocked, conflicts = unique(blocked), unique(conflicts)
+    inferred = sorted(dict.fromkeys(inferred), key=lambda item: (str(item[1]), str(item[0])))
+    return NegativeMaterializationResult(dataset, inferred, blocked, conflicts)
 
 
 def _supported_anonymous_class_helper_term(
@@ -14391,8 +14760,37 @@ def materialize_negative_class_inferences(
         key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class))
     )
 
-    return NegativeMaterializationResult(
+    # The established named-ID kernel remains responsible for its optimized
+    # fragment.  Run the structural compiler over its updated positive facts
+    # so anonymous/nested Boolean intermediates can continue the same
+    # monotone closure without reintroducing a compatibility graph mutation.
+    signed_result = materialize_signed_boolean_expression_inferences(
         dataset=dataset,
+        target_classes=target_classes,
+        threshold=threshold,
+        ontology_source=ontology_source,
+        explicit_negative_assertions_override=explicit_negative_assertions,
+    )
+    inferred_positive_assertions = sorted(
+        dict.fromkeys(inferred_positive_assertions + signed_result.inferred_positive_assertions),
+        key=lambda pair: (str(pair[1]), str(pair[0])),
+    )
+    blocked_assertions = list(
+        {
+            (item.node_term, item.target_class, item.blocker_class): item
+            for item in (*blocked_assertions, *signed_result.blocked_assertions)
+        }.values()
+    )
+    conflicting_positive_assertions = list(
+        {
+            (item.node_term, item.target_class, item.blocker_class): item
+            for item in (*conflicting_positive_assertions, *signed_result.conflicting_positive_assertions)
+        }.values()
+    )
+    blocked_assertions.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    conflicting_positive_assertions.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    return NegativeMaterializationResult(
+        dataset=signed_result.dataset,
         inferred_positive_assertions=inferred_positive_assertions,
         blocked_assertions=blocked_assertions,
         conflicting_positive_assertions=conflicting_positive_assertions,
@@ -14596,7 +14994,7 @@ def materialize_native_runtime_negative_class_inferences(
         class_idx for target in target_classes
         if (class_idx := mapping.class_to_idx.get(URIRef(target) if isinstance(target, str) else target)) is not None
     }
-    return _materialize_native_negative_id_kernel(
+    named_result = _materialize_native_negative_id_kernel(
         dataset,
         explicit_negative_pairs=explicit_ids,
         disjoint_pairs=pair_ids(schema_maps.negative_disjoint_pairs),
@@ -14618,6 +15016,25 @@ def materialize_native_runtime_negative_class_inferences(
         target_class_ids=target_ids,
         threshold=threshold,
     )
+    # The native ID kernel above owns the established named fragment.  The
+    # signed compiler now consumes fastkg COO/list IDs directly; neither an
+    # RDFLib graph nor the term-level NativeSchemaReader is involved here.
+    signed_result = materialize_native_signed_boolean_expression_inferences(
+        dataset=named_result.dataset,
+        target_classes=target_classes,
+        threshold=threshold,
+    )
+    inferred = sorted(
+        dict.fromkeys(named_result.inferred_positive_assertions + signed_result.inferred_positive_assertions),
+        key=lambda item: (str(item[1]), str(item[0])),
+    )
+    def unique(items):
+        return list({(item.node_term, item.target_class, item.blocker_class): item for item in items}.values())
+    blocked = unique(named_result.blocked_assertions + signed_result.blocked_assertions)
+    conflicts = unique(named_result.conflicting_positive_assertions + signed_result.conflicting_positive_assertions)
+    blocked.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    conflicts.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
+    return NegativeMaterializationResult(signed_result.dataset, inferred, blocked, conflicts)
 
 
 def collect_assignment_statuses(

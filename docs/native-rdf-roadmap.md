@@ -617,12 +617,24 @@ elimination, and decomposable anonymous `complementOf NamedClass` routing.
 The next stages must retain that sound under-approximation contract: conflicts
 are recorded, never resolved by retracting a fact or by explosion.
 
-1. **Virtual signed expression IDs for nested Boolean expressions.** Allocate
-   canonical, demand-driven IDs for structurally reachable anonymous
-   complements, intersections, and unions which cannot be reduced directly to
-   a named signed literal. Compile their positive and negative propagation
-   clauses from fastkg structural node/list IDs. Do not allocate an ID for
-   every parsed expression.
+1. **Virtual signed expression IDs for nested Boolean expressions.** **Initial
+   implementation complete.**  The shared compiler now canonicalizes
+   anonymous complement, intersection, and union expressions to structural
+   virtual IDs, compiles their signed propagation clauses, and evaluates only
+   the backwards-reachable signed literals for requested targets.  These IDs
+   are currently local tensor columns for the materialization pass rather than
+   permanent KGraph vocabulary entries.  Named positive conclusions are
+   written back to KGraph; negative conclusions are reported as blockers or
+   conflicts.  The same compiler consumes either an RDFLib graph or the
+   read-only fastkg `NativeSchemaReader`, so the fastkg GPU-DL path does not
+   rebuild an RDFLib schema graph for this feature.  **The production fastkg
+   path now compiles these rules directly from native COO/list IDs**, retaining
+   structural virtual IDs and avoiding the reader entirely.  Named endpoints
+   are translated once at the current-KGraph boundary; anonymous expressions
+   remain opaque integer IDs throughout compilation and evaluation.
+   A focused parity gate compares the RDFLib and native rule programs modulo
+   virtual-ID renaming before inference, and is exercised by the signed toy
+   fixtures.
 2. **Target-scoped closure only.** Seed the signed compiler from requested
    GPU-DL targets and traverse just their positive/negative dependency
    closure. The working tensors must remain proportional to active

@@ -355,6 +355,31 @@ class NativeSufficientDependencyClosure:
 
 
 @dataclass(frozen=True)
+class NativeSignedExpressionLiteral:
+    """One positive or negative fact over a native class/expression atom ID."""
+
+    atom_id: int
+    positive: bool
+
+
+@dataclass(frozen=True)
+class NativeSignedExpressionRule:
+    """A monotone signed Boolean implication expressed entirely as integers."""
+
+    body: tuple[NativeSignedExpressionLiteral, ...]
+    head: NativeSignedExpressionLiteral
+    source_kind: str
+
+
+@dataclass(frozen=True)
+class NativeSignedExpressionRuleSet:
+    """Native signed Boolean program with virtual IDs above class vocabulary."""
+
+    rules: tuple[NativeSignedExpressionRule, ...]
+    virtual_atom_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class NativeSchemaMaps:
     """Supported schema facts keyed exclusively by global integer IDs."""
 
@@ -916,6 +941,169 @@ def get_native_schema_maps(
         cached = build_native_schema_maps(store, schema_file_ids=key)
         store.schema_maps_cache[key] = cached
     return cached
+
+
+def compile_native_signed_boolean_expression_rules(
+    store: NativeRDFStore,
+    *,
+    schema_file_ids: Iterable[int] | None = None,
+) -> NativeSignedExpressionRuleSet:
+    """Compile the bounded signed Boolean fragment without RDF term walks.
+
+    Named atoms retain parser-global class IDs.  Anonymous expressions receive
+    deterministic virtual IDs, keyed by a recursive structural signature over
+    native node/property/list IDs.  The result is deliberately a compact IR:
+    target scoping and tensor allocation happen at runtime.
+    """
+    mapping = store.abox.mapping
+    edges = store.native_schema_view().edge_rows(schema_file_ids)
+    outgoing: dict[int, list[tuple[int, int]]] = {}
+    for raw_src, raw_prop, raw_dst in edges:
+        outgoing.setdefault(int(raw_src), []).append((int(raw_prop), int(raw_dst)))
+
+    def prop_id(term) -> int | None:
+        return mapping.prop_to_idx.get(term)
+
+    first_id, rest_id = prop_id(RDF.first), prop_id(RDF.rest)
+    nil_id = mapping.node_to_idx.get(RDF.nil)
+    subclass_id, equivalent_id = prop_id(RDFS.subClassOf), prop_id(OWL.equivalentClass)
+    disjoint_id, complement_id = prop_id(OWL.disjointWith), prop_id(OWL.complementOf)
+    intersection_id, union_id = prop_id(OWL.intersectionOf), prop_id(OWL.unionOf)
+    list_first = {
+        src: dst for src, pairs in outgoing.items() for prop, dst in pairs if prop == first_id
+    }
+    list_rest = {
+        src: dst for src, pairs in outgoing.items() for prop, dst in pairs if prop == rest_id
+    }
+
+    def values(node: int, predicate: int | None) -> tuple[int, ...]:
+        return tuple(dst for prop, dst in outgoing.get(node, ()) if prop == predicate)
+
+    def rdf_list(head: int) -> tuple[int, ...]:
+        members: list[int] = []
+        seen: set[int] = set()
+        while head != nil_id and head not in seen:
+            seen.add(head)
+            member, successor = list_first.get(head), list_rest.get(head)
+            if member is None or successor is None:
+                return ()
+            members.append(member)
+            head = successor
+        return tuple(members) if head == nil_id else ()
+
+    def named_class(node: int) -> int | None:
+        class_id = mapping.class_to_idx.get(mapping.node_terms[node])
+        if class_id is None or not isinstance(mapping.class_terms[class_id], URIRef):
+            return None
+        return class_id
+
+    signatures: dict[int, tuple] = {}
+    def signature(node: int, stack: set[int] | None = None) -> tuple:
+        named = named_class(node)
+        if named is not None:
+            return ("named", named)
+        if node in signatures:
+            return signatures[node]
+        stack = set() if stack is None else stack
+        if node in stack:
+            return ("cycle", node)
+        stack.add(node)
+        complement = values(node, complement_id)
+        if len(complement) == 1:
+            result = ("complement", signature(complement[0], stack))
+        else:
+            result = None
+            for predicate, label in ((intersection_id, "intersection"), (union_id, "union")):
+                heads = values(node, predicate)
+                if len(heads) == 1:
+                    members = rdf_list(heads[0])
+                    if members:
+                        result = (label, tuple(signature(member, stack) for member in members))
+                        break
+            if result is None:
+                # Unsupported anonymous shapes are still stable atoms, but
+                # emit no Boolean rules until a supported constructor reaches
+                # them.  Node ID makes malformed/cyclic shapes unambiguous.
+                result = ("opaque", node)
+        stack.remove(node)
+        signatures[node] = result
+        return result
+
+    virtual_by_signature: dict[tuple, int] = {}
+    next_virtual = len(mapping.class_terms)
+    def atom(node: int) -> int:
+        nonlocal next_virtual
+        named = named_class(node)
+        if named is not None:
+            return named
+        key = signature(node)
+        if key not in virtual_by_signature:
+            virtual_by_signature[key] = next_virtual
+            next_virtual += 1
+        return virtual_by_signature[key]
+
+    rules: set[NativeSignedExpressionRule] = set()
+    compiled: set[tuple] = set()
+    def add(body, head, kind: str) -> None:
+        rules.add(NativeSignedExpressionRule(
+            tuple(sorted(set(body), key=lambda item: (item.atom_id, item.positive))), head, kind
+        ))
+
+    def compile_expr(node: int) -> int:
+        result = atom(node)
+        key = signature(node)
+        if key in compiled:
+            return result
+        compiled.add(key)
+        complement = values(node, complement_id)
+        if len(complement) == 1:
+            child = compile_expr(complement[0])
+            add((NativeSignedExpressionLiteral(result, True),), NativeSignedExpressionLiteral(child, False), "complement")
+            add((NativeSignedExpressionLiteral(result, False),), NativeSignedExpressionLiteral(child, True), "complement")
+            add((NativeSignedExpressionLiteral(child, True),), NativeSignedExpressionLiteral(result, False), "complement")
+            add((NativeSignedExpressionLiteral(child, False),), NativeSignedExpressionLiteral(result, True), "complement")
+        for predicate, kind in ((intersection_id, "intersection"), (union_id, "union")):
+            heads = values(node, predicate)
+            if len(heads) != 1:
+                continue
+            children = tuple(compile_expr(member) for member in rdf_list(heads[0]))
+            if not children:
+                continue
+            if kind == "intersection":
+                add(tuple(NativeSignedExpressionLiteral(child, True) for child in children), NativeSignedExpressionLiteral(result, True), kind)
+                for child in children:
+                    add((NativeSignedExpressionLiteral(result, True),), NativeSignedExpressionLiteral(child, True), kind)
+                    add((NativeSignedExpressionLiteral(child, False),), NativeSignedExpressionLiteral(result, False), kind)
+            else:
+                for child in children:
+                    add((NativeSignedExpressionLiteral(child, True),), NativeSignedExpressionLiteral(result, True), kind)
+                    add((NativeSignedExpressionLiteral(result, False),), NativeSignedExpressionLiteral(child, False), kind)
+                add(tuple(NativeSignedExpressionLiteral(child, False) for child in children), NativeSignedExpressionLiteral(result, False), kind)
+                for child in children:
+                    add((NativeSignedExpressionLiteral(result, True),) + tuple(NativeSignedExpressionLiteral(other, False) for other in children if other != child), NativeSignedExpressionLiteral(child, True), kind)
+        return result
+
+    for src, pairs in outgoing.items():
+        for predicate, dst in pairs:
+            if predicate not in {subclass_id, equivalent_id}:
+                continue
+            left, right = compile_expr(src), compile_expr(dst)
+            add((NativeSignedExpressionLiteral(left, True),), NativeSignedExpressionLiteral(right, True), "subclass")
+            add((NativeSignedExpressionLiteral(right, False),), NativeSignedExpressionLiteral(left, False), "contrapositive")
+            if predicate == equivalent_id:
+                add((NativeSignedExpressionLiteral(right, True),), NativeSignedExpressionLiteral(left, True), "equivalent")
+                add((NativeSignedExpressionLiteral(left, False),), NativeSignedExpressionLiteral(right, False), "equivalent-contrapositive")
+
+    for src, pairs in outgoing.items():
+        for predicate, dst in pairs:
+            if predicate == disjoint_id:
+                left, right = compile_expr(src), compile_expr(dst)
+                add((NativeSignedExpressionLiteral(left, True),), NativeSignedExpressionLiteral(right, False), "disjoint")
+                add((NativeSignedExpressionLiteral(right, True),), NativeSignedExpressionLiteral(left, False), "disjoint")
+    return NativeSignedExpressionRuleSet(
+        rules=tuple(sorted(rules, key=repr)),
+        virtual_atom_ids=tuple(sorted(virtual_by_signature.values())),
+    )
 
 
 def compile_native_sufficient_rule_specs(

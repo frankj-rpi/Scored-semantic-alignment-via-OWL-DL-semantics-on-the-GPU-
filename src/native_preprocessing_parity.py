@@ -768,6 +768,75 @@ def assert_native_sufficient_rule_spec_parity(schema_paths, data_paths=()) -> No
         )
 
 
+def assert_native_signed_expression_rule_parity(schema_paths, data_paths=()) -> None:
+    """Compare signed Boolean programs modulo anonymous virtual-ID renaming.
+
+    Named atoms must agree by parser-global class ID.  Anonymous structural
+    atoms deliberately have independent virtual-ID allocation in the RDFLib
+    and fastkg compilers, so this performs the small graph-isomorphism check
+    needed to make their rule programs directly comparable.
+    """
+    from itertools import permutations
+
+    from fastkg import load_files
+    from .native_rdf_store import NativeRDFStore
+    from .native_schema import compile_native_signed_boolean_expression_rules
+    from .ontology_parse import compile_signed_boolean_expression_rules, load_rdflib_graph
+
+    schema_list, data_list = list(schema_paths), list(data_paths)
+    store = NativeRDFStore.from_fastkg_payload(load_files([*schema_list, *data_list]))
+    mapping = store.abox.mapping
+    reference = compile_signed_boolean_expression_rules(load_rdflib_graph(schema_list))
+    native = compile_native_signed_boolean_expression_rules(
+        store, schema_file_ids=range(len(schema_list))
+    )
+    reference_virtual = tuple(sorted(reference.virtual_atoms, key=str))
+    native_virtual = tuple(sorted(native.virtual_atom_ids))
+    if len(reference_virtual) != len(native_virtual):
+        raise AssertionError(
+            "native signed-rule virtual-atom parity failed: "
+            f"rdflib={len(reference_virtual)}, native={len(native_virtual)}"
+        )
+    if len(native_virtual) > 8:
+        raise AssertionError("signed-rule parity fixture has too many anonymous atoms for exhaustive renaming")
+    reference_virtual_index = {term: index for index, term in enumerate(reference_virtual)}
+    native_virtual_index = {atom_id: index for index, atom_id in enumerate(native_virtual)}
+
+    def reference_atom(term):
+        class_id = mapping.class_to_idx.get(term)
+        return ("named", class_id) if class_id is not None else ("virtual", reference_virtual_index[term])
+
+    expected = {
+        (
+            tuple(sorted((reference_atom(item.atom), item.positive) for item in rule.body)),
+            (reference_atom(rule.head.atom), rule.head.positive),
+            rule.source_kind,
+        )
+        for rule in reference.rules
+    }
+
+    def native_rows(permutation):
+        virtual_remap = {native_virtual[index]: permutation[index] for index in range(len(native_virtual))}
+        def atom(atom_id):
+            return ("virtual", virtual_remap[atom_id]) if atom_id in virtual_remap else ("named", atom_id)
+        return {
+            (
+                tuple(sorted((atom(item.atom_id), item.positive) for item in rule.body)),
+                (atom(rule.head.atom_id), rule.head.positive),
+                rule.source_kind,
+            )
+            for rule in native.rules
+        }
+
+    for permutation in permutations(range(len(native_virtual))):
+        if native_rows(permutation) == expected:
+            return
+    raise AssertionError(
+        "native signed-expression rule parity failed: "
+        f"rdflib-rules={len(expected)}, native-rules={len(native.rules)}"
+    )
+
+
 def assert_native_unsupported_sufficient_shape_parity(schema_paths, data_paths=()) -> None:
     """Check that both compilers explicitly classify the same skipped shapes."""
     from fastkg import load_files

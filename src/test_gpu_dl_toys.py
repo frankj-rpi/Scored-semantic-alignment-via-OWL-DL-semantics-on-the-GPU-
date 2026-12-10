@@ -38,6 +38,7 @@ from .native_preprocessing_parity import (
     assert_combined_file_schema_individual_import_parity,
     assert_combined_file_initial_parity,
     assert_combined_file_sameas_component_parity,
+    assert_native_signed_expression_rule_parity,
 )
 
 
@@ -125,9 +126,6 @@ TOY_CASES: tuple[ToyCase, ...] = (
         schema="data/toys/toy_signed_nested_complement_schema.ttl",
         data="data/toys/toy_signed_nested_complement_data.ttl",
         target_class_specs=("http://example.org/signed-nested-complement#Certified",),
-        expected_fail_reasons={
-            "stratified": "Compound anonymous signed expressions require the planned virtual expression-ID layer.",
-        },
     ),
     ToyCase(
         name="toy_signed_exists_duality",
@@ -664,6 +662,11 @@ def main() -> None:
         action="store_true",
         help="Validate provenance-split schema-individual import against rdflib.",
     )
+    parser.add_argument(
+        "--check-native-signed-rule-parity",
+        action="store_true",
+        help="Compare RDFLib and ID-native signed Boolean rule programs before evaluation.",
+    )
     args = parser.parse_args()
 
     sameas_path = "data/toys/toy_sameas_nominal_data.ttl"
@@ -726,6 +729,10 @@ def main() -> None:
         for toy_case in active_cases:
             imported = assert_combined_file_schema_individual_import_parity([toy_case.schema], [toy_case.data])
             print(f"PASS native schema-individual import parity: {toy_case.name} ({imported} imported assertions)")
+    if args.check_native_signed_rule_parity:
+        for toy_case in active_cases:
+            assert_native_signed_expression_rule_parity([toy_case.schema], [toy_case.data])
+            print(f"PASS native signed-rule parity: {toy_case.name}")
 
     t0 = perf_counter()
     total = 0
