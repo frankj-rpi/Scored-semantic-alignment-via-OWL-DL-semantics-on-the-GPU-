@@ -2,11 +2,17 @@ import AlignmentProofs.OWL.Syntax
 import AlignmentProofs.OWL.Semantics
 
 import AlignmentProofs.TensorKG.State
+import AlignmentProofs.TensorKG.Expr
 import AlignmentProofs.TensorKG.Evaluation
 import AlignmentProofs.TensorKG.Inference
-import AlignmentProofs.TensorKG.Expr
+import AlignmentProofs.TensorKG.Compilation
+import AlignmentProofs.TensorKG.Initialization
+import AlignmentProofs.TensorKG.Iteration
+import AlignmentProofs.TensorKG.Materialization
 
 import AlignmentProofs.Proofs.Evaluation
 import AlignmentProofs.Proofs.Inference
+import AlignmentProofs.Proofs.Compilation
+import AlignmentProofs.Proofs.Initialization
 import AlignmentProofs.Proofs.Iteration
 import AlignmentProofs.Proofs.Soundness

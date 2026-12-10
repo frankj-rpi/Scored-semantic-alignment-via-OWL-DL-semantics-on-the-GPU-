@@ -1,13 +1,17 @@
+import AlignmentProofs.TensorKG.Iteration
+
 namespace AlignmentProofs.Proofs
 
--- Apply a state transformation n times.
-def run {S : Type} (step : S → S) :
-    Nat → S → S
-  | 0, s => s
-  | n + 1, s => step (run step n s)
+open AlignmentProofs.TensorKG
 
--- Any invariant preserved by one step is
--- preserved by an arbitrary finite number of steps.
+/-!
+# Iteration Soundness
+
+An invariant preserved by a single transformation
+is preserved by any finite number of applications
+of that transformation.
+-/
+
 theorem run_preserves
     {S : Type}
     (P : S → Prop)
