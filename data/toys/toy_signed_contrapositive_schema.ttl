@@ -1,0 +1,14 @@
+@prefix ex: <http://example.org/signed-contrapositive#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:Target a owl:Class .
+ex:NotSource a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:Source ] .
+ex:NotTarget a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:Target ] .
+
+# An established negative Target membership must propagate through the
+# subclass rule without treating absent Target facts as negative facts.
+ex:Source rdfs:subClassOf ex:Target .

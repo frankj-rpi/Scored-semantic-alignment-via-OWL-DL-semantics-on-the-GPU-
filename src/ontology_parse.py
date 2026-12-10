@@ -4685,6 +4685,76 @@ def _collect_named_union_consequents(
     return union_members_by_class
 
 
+def _collect_signed_union_resolution_rules(
+    ontology_graph: Graph,
+) -> List[Tuple[URIRef, Tuple[URIRef, ...], URIRef]]:
+    """Compile deterministic signed rules from a supported RHS union.
+
+    ``S subClassOf union(A1, ..., An)`` permits ``S(x)`` plus established
+    ``not Aj(x)`` for every ``j != i`` to prove ``Ai(x)``.  This is not a
+    tableau branch: every alternative but one has already been disproved.
+    Keep the rule restricted to named source/member classes so the signed
+    closure has stable, explicit vocabulary endpoints.
+    """
+    rules: set[Tuple[URIRef, Tuple[URIRef, ...], URIRef]] = set()
+
+    def add(source: Identifier, expression: Identifier) -> None:
+        if not isinstance(source, URIRef) or _is_datatype_term(source):
+            return
+        members = _extract_named_union_members(ontology_graph, expression)
+        if members is None or len(members) < 2:
+            return
+        for consequent in members:
+            exclusions = tuple(member for member in members if member != consequent)
+            rules.add((source, exclusions, consequent))
+
+    for left, _predicate, right in ontology_graph.triples((None, RDFS.subClassOf, None)):
+        add(left, right)
+    for left, _predicate, right in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        add(left, right)
+        add(right, left)
+    return sorted(
+        rules,
+        key=lambda rule: (str(rule[0]), tuple(map(str, rule[1])), str(rule[2])),
+    )
+
+
+def _collect_signed_anonymous_complement_rules(
+    ontology_graph: Graph,
+) -> Tuple[List[Tuple[URIRef, URIRef]], List[Tuple[URIRef, URIRef]]]:
+    """Lower supported anonymous ``not NamedClass`` endpoints to signed bits.
+
+    The two returned rule sets are ``positive -> negative`` and
+    ``negative -> positive`` respectively.  A simple complement expression
+    is decomposable, so allocating a synthetic class for it would add state
+    without adding information.
+    """
+    positive_to_negative: set[Tuple[URIRef, URIRef]] = set()
+    negative_to_positive: set[Tuple[URIRef, URIRef]] = set()
+
+    def complement_member(expr: Identifier) -> Optional[URIRef]:
+        target = ontology_graph.value(expr, OWL.complementOf)
+        return target if isinstance(target, URIRef) and not _is_datatype_term(target) else None
+
+    def add(left: Identifier, right: Identifier) -> None:
+        left_complement = complement_member(left)
+        right_complement = complement_member(right)
+        if isinstance(left, URIRef) and not _is_datatype_term(left) and right_complement is not None:
+            positive_to_negative.add((left, right_complement))
+        if left_complement is not None and isinstance(right, URIRef) and not _is_datatype_term(right):
+            negative_to_positive.add((left_complement, right))
+
+    for left, _predicate, right in ontology_graph.triples((None, RDFS.subClassOf, None)):
+        add(left, right)
+    for left, _predicate, right in ontology_graph.triples((None, OWL.equivalentClass, None)):
+        add(left, right)
+        add(right, left)
+    return (
+        sorted(positive_to_negative, key=lambda item: (str(item[0]), str(item[1]))),
+        sorted(negative_to_positive, key=lambda item: (str(item[0]), str(item[1]))),
+    )
+
+
 def _extract_named_intersection_members(
     ontology_graph: Graph,
     expr: Identifier,
@@ -14026,6 +14096,10 @@ def materialize_negative_class_inferences(
     negative_union_reverse_bridge_specs = _collect_safe_negative_union_reverse_bridge_specs(
         ontology_source
     )
+    signed_union_resolution_rules = _collect_signed_union_resolution_rules(ontology_source)
+    signed_positive_to_negative_rules, signed_negative_to_positive_rules = (
+        _collect_signed_anonymous_complement_rules(ontology_source)
+    )
     named_intersection_consequents = _collect_named_intersection_consequents(ontology_source)
 
     relevant_class_terms: set[URIRef] = {
@@ -14051,6 +14125,14 @@ def materialize_negative_class_inferences(
     for negative_member_classes, negative_witness_class in negative_union_reverse_bridge_specs:
         relevant_class_terms.add(negative_witness_class)
         relevant_class_terms.update(negative_member_classes)
+    for source_class, excluded_classes, consequent_class in signed_union_resolution_rules:
+        relevant_class_terms.add(source_class)
+        relevant_class_terms.add(consequent_class)
+        relevant_class_terms.update(excluded_classes)
+    for source_class, target_class in signed_positive_to_negative_rules:
+        relevant_class_terms.update((source_class, target_class))
+    for source_class, target_class in signed_negative_to_positive_rules:
+        relevant_class_terms.update((source_class, target_class))
     for consequent_class, member_classes in named_intersection_consequents.items():
         relevant_class_terms.add(consequent_class)
         relevant_class_terms.update(member_classes)
@@ -14155,6 +14237,32 @@ def materialize_negative_class_inferences(
         ):
             continue
         negative_reverse_bridge_specs.append((negative_member_indices, negative_witness_idx))
+    signed_union_resolution_specs: List[Tuple[int, Tuple[int, ...], int]] = []
+    for source_class, excluded_classes, consequent_class in signed_union_resolution_rules:
+        source_idx = rel_pos.get(source_class)
+        consequent_idx = rel_pos.get(consequent_class)
+        excluded_indices = tuple(
+            rel_pos[excluded_class]
+            for excluded_class in excluded_classes
+            if excluded_class in rel_pos
+        )
+        if (
+            source_idx is not None
+            and consequent_idx is not None
+            and len(excluded_indices) == len(excluded_classes)
+            and excluded_indices
+        ):
+            signed_union_resolution_specs.append((source_idx, excluded_indices, consequent_idx))
+    signed_positive_to_negative_specs: List[Tuple[int, int]] = []
+    for source_class, target_class in signed_positive_to_negative_rules:
+        source_idx, target_idx = rel_pos.get(source_class), rel_pos.get(target_class)
+        if source_idx is not None and target_idx is not None:
+            signed_positive_to_negative_specs.append((source_idx, target_idx))
+    signed_negative_to_positive_specs: List[Tuple[int, int]] = []
+    for source_class, target_class in signed_negative_to_positive_rules:
+        source_idx, target_idx = rel_pos.get(source_class), rel_pos.get(target_class)
+        if source_idx is not None and target_idx is not None:
+            signed_negative_to_positive_specs.append((source_idx, target_idx))
 
     changed = True
     while changed:
@@ -14180,6 +14288,21 @@ def materialize_negative_class_inferences(
                 negative_member_mask &= pos_matrix[:, negative_member_idx]
             if torch.any(negative_member_mask & ~pos_matrix[:, negative_witness_idx]).item():
                 pos_matrix[:, negative_witness_idx] |= negative_member_mask
+                changed = True
+        for source_idx, excluded_indices, consequent_idx in signed_union_resolution_specs:
+            rule_mask = pos_matrix[:, source_idx].clone()
+            for excluded_idx in excluded_indices:
+                rule_mask &= neg_matrix[:, excluded_idx]
+            if torch.any(rule_mask & ~pos_matrix[:, consequent_idx]).item():
+                pos_matrix[:, consequent_idx] |= rule_mask
+                changed = True
+        for source_idx, target_idx in signed_positive_to_negative_specs:
+            if torch.any(pos_matrix[:, source_idx] & ~neg_matrix[:, target_idx]).item():
+                neg_matrix[:, target_idx] |= pos_matrix[:, source_idx]
+                changed = True
+        for source_idx, target_idx in signed_negative_to_positive_specs:
+            if torch.any(neg_matrix[:, source_idx] & ~pos_matrix[:, target_idx]).item():
+                pos_matrix[:, target_idx] |= neg_matrix[:, source_idx]
                 changed = True
         for left_idx, right_idx, is_complement in pair_specs:
             if torch.any(pos_matrix[:, left_idx] & ~neg_matrix[:, right_idx]).item():
@@ -14286,6 +14409,9 @@ def _materialize_native_negative_id_kernel(
     positive_intersections: Sequence[tuple[tuple[int, ...], int]],
     negative_bridges: Sequence[tuple[int, int]],
     negative_reverse_bridges: Sequence[tuple[tuple[int, ...], int]],
+    signed_union_resolution_rules: Sequence[tuple[int, tuple[int, ...], int]],
+    signed_positive_to_negative_rules: Sequence[tuple[int, int]],
+    signed_negative_to_positive_rules: Sequence[tuple[int, int]],
     target_class_ids: Optional[set[int]],
     threshold: float,
 ) -> NegativeMaterializationResult:
@@ -14299,12 +14425,22 @@ def _materialize_native_negative_id_kernel(
     for node, cls in explicit_negative_pairs:
         if 0 <= node < dataset.kg.num_nodes:
             relevant.add(cls)
-    for specs in (disjoint_pairs, complement_pairs, positive_rules, negative_bridges):
+    for specs in (
+        disjoint_pairs,
+        complement_pairs,
+        positive_rules,
+        negative_bridges,
+        signed_positive_to_negative_rules,
+        signed_negative_to_positive_rules,
+    ):
         for left, right in specs:
             relevant.update((left, right))
     for members, consequent in (*positive_intersections, *negative_reverse_bridges):
         relevant.add(consequent)
         relevant.update(members)
+    for source, excluded, consequent in signed_union_resolution_rules:
+        relevant.update((source, consequent))
+        relevant.update(excluded)
     class_indices = sorted(index for index in relevant if 0 <= index < len(dataset.mapping.class_terms))
     if not class_indices:
         return NegativeMaterializationResult(dataset, [], [], [])
@@ -14332,6 +14468,13 @@ def _materialize_native_negative_id_kernel(
         for members, consequent in negative_reverse_bridges
         if consequent in rel and all(item in rel for item in members)
     ]
+    union_resolution = [
+        (rel[source], tuple(rel[item] for item in excluded), rel[consequent])
+        for source, excluded, consequent in signed_union_resolution_rules
+        if source in rel and consequent in rel and excluded and all(item in rel for item in excluded)
+    ]
+    positive_to_negative = pair_rows(signed_positive_to_negative_rules)
+    negative_to_positive = pair_rows(signed_negative_to_positive_rules)
     changed = True
     while changed:
         changed = False
@@ -14349,6 +14492,15 @@ def _materialize_native_negative_id_kernel(
             mask = pos[:, members[0]].clone()
             for member in members[1:]: mask &= pos[:, member]
             if torch.any(mask & ~pos[:, target]).item(): pos[:, target] |= mask; changed = True
+        for source, excluded, target in union_resolution:
+            mask = pos[:, source].clone()
+            for excluded_class in excluded:
+                mask &= neg[:, excluded_class]
+            if torch.any(mask & ~pos[:, target]).item(): pos[:, target] |= mask; changed = True
+        for source, target in positive_to_negative:
+            if torch.any(pos[:, source] & ~neg[:, target]).item(): neg[:, target] |= pos[:, source]; changed = True
+        for source, target in negative_to_positive:
+            if torch.any(neg[:, source] & ~pos[:, target]).item(): pos[:, target] |= neg[:, source]; changed = True
         for left, right, complement in pairs:
             if torch.any(pos[:, left] & ~neg[:, right]).item(): neg[:, right] |= pos[:, left]; changed = True
             if torch.any(pos[:, right] & ~neg[:, left]).item(): neg[:, left] |= pos[:, right]; changed = True
@@ -14453,6 +14605,16 @@ def materialize_native_runtime_negative_class_inferences(
         positive_intersections=multi_ids(schema_maps.negative_intersection_rules),
         negative_bridges=pair_ids(schema_maps.negative_union_bridges),
         negative_reverse_bridges=multi_ids(schema_maps.negative_union_reverse_bridges),
+        signed_union_resolution_rules=[
+            (source_id, excluded_ids, consequent_id)
+            for source, excluded, consequent in schema_maps.signed_union_resolution_rules
+            if (source_id := current_class_id(source)) is not None
+            and (consequent_id := current_class_id(consequent)) is not None
+            and (excluded_ids := tuple(current_class_id(item) for item in excluded))
+            and all(item is not None for item in excluded_ids)
+        ],
+        signed_positive_to_negative_rules=pair_ids(schema_maps.signed_positive_to_negative_rules),
+        signed_negative_to_positive_rules=pair_ids(schema_maps.signed_negative_to_positive_rules),
         target_class_ids=target_ids,
         threshold=threshold,
     )

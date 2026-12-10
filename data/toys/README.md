@@ -16,6 +16,19 @@ native-runtime smoke test may use
 these same files for graph-free boundary checks, but that is not a separate
 fixture family.
 
+`toy_signed_contrapositive` and `toy_signed_union_resolution` exercise the
+GPU-DL signed fragment: respectively, propagation of an established negative
+fact through a subclass contrapositive, and deterministic elimination of a
+union branch after every alternative has been ruled out.  Neither fixture
+creates hypothetical individuals or explores possible-world branches.
+`toy_signed_anonymous_complement` covers the same signed routing through an
+anonymous `complementOf` expression, without requiring a named `NotX` class.
+The signed suite also includes positive/negative intersection propagation,
+n-ary deterministic union elimination, a compound nested-complement boundary,
+and a `not exists`/`forall not` boundary.  The last two are intentional
+expected-incompleteness fixtures until the virtual signed-expression and
+restricted universal-duality stages are implemented.
+
 Two fixtures are intentionally harness-only:
 
 - `toy_schema_individual_closure_*` puts asserted individuals in the schema

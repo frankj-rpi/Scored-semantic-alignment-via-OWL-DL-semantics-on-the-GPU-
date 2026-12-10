@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-anonymous-complement#> .
+
+ex:alice a ex:Source .

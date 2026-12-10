@@ -453,6 +453,9 @@ How it is supported:
 
 - some disjunctive structure can be lowered through helper-backed or normalized forms
 - forward materialization can handle selected positive disjunctive patterns more robustly than query-side certification can
+- GPU-DL's signed closure additionally supports deterministic branch elimination: from
+  `S -> (A or B)`, established `S`, and established `not A`, it may derive `B`
+  without speculative tableau branching
 
 Validation hooks:
 
@@ -462,6 +465,8 @@ Validation hooks:
 - `data/toys/toy_disjunction_chain_data.ttl`
 - `data/toys/toy_disjunction_branching_schema.ttl`
 - `data/toys/toy_disjunction_branching_data.ttl`
+- `data/toys/toy_signed_union_resolution_schema.ttl`
+- `data/toys/toy_signed_union_resolution_data.ttl`
 
 Why support is limited:
 
@@ -481,6 +486,11 @@ Status:
 How it is supported:
 
 - explicit negative assertions, named disjointness, and exact named complement-style effects are handled through the negative/blocker-oriented path
+- the signed closure propagates exact named complement facts through supported atomic
+  subclass contrapositives, without treating absence of a fact as its negation
+- anonymous `complementOf` expressions over a named class compile directly to
+  the negative plane when they bridge supported subclass/equivalence rules;
+  no synthetic positive helper class is needed for that decomposable shape
 - the system uses conservative certification and suppression rather than unrestricted negation propagation
 
 Validation hooks:
@@ -491,6 +501,10 @@ Validation hooks:
 - `data/toys/toy_negative_assertion_data.ttl`
 - `data/toys/toy_negative_conclusion_schema.ttl`
 - `data/toys/toy_negative_conclusion_data.ttl`
+- `data/toys/toy_signed_contrapositive_schema.ttl`
+- `data/toys/toy_signed_contrapositive_data.ttl`
+- `data/toys/toy_signed_anonymous_complement_schema.ttl`
+- `data/toys/toy_signed_anonymous_complement_data.ttl`
 
 Why support is limited:
 

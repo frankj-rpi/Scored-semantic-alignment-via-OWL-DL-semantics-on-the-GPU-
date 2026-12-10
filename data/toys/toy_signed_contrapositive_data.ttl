@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-contrapositive#> .
+
+ex:alice a ex:NotTarget .

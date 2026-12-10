@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-union-resolution#> .
+
+ex:alice a ex:Source, ex:NotLeft .

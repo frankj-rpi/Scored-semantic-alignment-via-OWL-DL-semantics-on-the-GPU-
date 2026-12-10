@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/signed-intersection#> .
+
+ex:positive a ex:A, ex:B .
+ex:negative a ex:NotA .

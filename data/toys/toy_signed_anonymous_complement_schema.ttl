@@ -1,0 +1,14 @@
+@prefix ex: <http://example.org/signed-anonymous-complement#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:Forbidden a owl:Class .
+ex:Certified a owl:Class .
+
+# The same anonymous complement is used as a signed intermediate expression:
+# Source -> not Forbidden -> Certified.  No named NotForbidden class exists.
+ex:Source rdfs:subClassOf [ owl:complementOf ex:Forbidden ] .
+[
+    owl:complementOf ex:Forbidden
+] rdfs:subClassOf ex:Certified .

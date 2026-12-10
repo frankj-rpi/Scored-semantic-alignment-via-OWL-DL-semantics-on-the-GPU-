@@ -1,0 +1,17 @@
+@prefix ex: <http://example.org/signed-nested-complement#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:A a owl:Class .
+ex:B a owl:Class .
+ex:Certified a owl:Class .
+
+# Source -> not (A or B) -> Certified.  This requires a virtual signed
+# expression atom because the complement target is itself compound.
+ex:Source rdfs:subClassOf [
+    owl:complementOf [ owl:unionOf ( ex:A ex:B ) ]
+] .
+[
+    owl:complementOf [ owl:unionOf ( ex:A ex:B ) ]
+] rdfs:subClassOf ex:Certified .

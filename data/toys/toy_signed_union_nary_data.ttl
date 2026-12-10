@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-union-nary#> .
+
+ex:alice a ex:Source, ex:NotA, ex:NotB .

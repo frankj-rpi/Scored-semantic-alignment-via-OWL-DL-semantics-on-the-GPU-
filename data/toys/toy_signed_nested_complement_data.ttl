@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-nested-complement#> .
+
+ex:alice a ex:Source .

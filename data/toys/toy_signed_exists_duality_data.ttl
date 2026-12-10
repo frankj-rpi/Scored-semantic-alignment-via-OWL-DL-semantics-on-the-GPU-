@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-exists-duality#> .
+
+ex:x a ex:NotExistsA ; ex:r ex:y .

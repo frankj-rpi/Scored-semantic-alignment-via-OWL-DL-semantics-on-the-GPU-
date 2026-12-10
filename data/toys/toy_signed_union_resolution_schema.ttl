@@ -1,0 +1,16 @@
+@prefix ex: <http://example.org/signed-union-resolution#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:Left a owl:Class .
+ex:Right a owl:Class .
+ex:NotLeft a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:Left ] .
+
+# This is deterministic disjunctive elimination, not hypothetical branching:
+# Source(x), not Left(x), and Source -> (Left or Right) entail Right(x).
+ex:Source rdfs:subClassOf [
+    a owl:Class ;
+    owl:unionOf ( ex:Left ex:Right )
+] .

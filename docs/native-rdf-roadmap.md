@@ -607,6 +607,47 @@ For each checkpoint, record assertion differences by predicate/class and
 separate parser-local blank nodes from semantic differences.  Run toy fixtures
 first, then OWL2Bench, then timing/memory comparisons only after parity passes.
 
+## Signed structural expression compiler (GPU-DL follow-on)
+
+**Status:** in progress.  The native negative closure already maintains
+monotone positive and negative Boolean planes over a selected named-class
+closure.  It now covers exact complements, bounded contraposition,
+De Morgan-style named-union bridges, deterministic all-but-one union
+elimination, and decomposable anonymous `complementOf NamedClass` routing.
+The next stages must retain that sound under-approximation contract: conflicts
+are recorded, never resolved by retracting a fact or by explosion.
+
+1. **Virtual signed expression IDs for nested Boolean expressions.** Allocate
+   canonical, demand-driven IDs for structurally reachable anonymous
+   complements, intersections, and unions which cannot be reduced directly to
+   a named signed literal. Compile their positive and negative propagation
+   clauses from fastkg structural node/list IDs. Do not allocate an ID for
+   every parsed expression.
+2. **Target-scoped closure only.** Seed the signed compiler from requested
+   GPU-DL targets and traverse just their positive/negative dependency
+   closure. The working tensors must remain proportional to active
+   nodes-by-expression-atoms, not all ontology expressions.
+3. **Keep symbolic existentials separate.** Reuse the existing positive
+   anonymous-existential helper for witness-free class routing. A signed
+   expression ID must not be treated as a fresh ABox individual, an edge, a
+   cardinality witness, or an equality participant.
+4. **Monotone two-plane execution and conflict reporting.** Run `P(E)` and
+   `N(E)` as independent increasing planes; record `P(E) & N(E)` as a
+   conflict/blocker status. Move the active signed kernel onto the requested
+   evaluator device once rule parity is established, without changing these
+   semantics.
+5. **Only then evaluate restricted existential/universal duality.** In
+   particular, `not exists r.E` entails a universal negative condition, not a
+   local child negation. Add it only with explicit edge-completeness and
+   open-world guards; unrestricted universal, cardinality, and witness
+   reasoning remain outside this phase.
+
+The signed toy matrix records both supported behavior and boundaries:
+contraposition, anonymous simple complement routing, binary/n-ary union
+elimination, intersection propagation, compound nested complements, and
+`not exists`/`forall not` duality. Boundary fixtures remain expected-sound-
+incomplete until the corresponding stage is complete.
+
 ## Near-term next action
 
 Complete multi-scale Phase B measurements, then build the shared native schema

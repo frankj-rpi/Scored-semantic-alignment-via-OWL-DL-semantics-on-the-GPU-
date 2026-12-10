@@ -88,6 +88,57 @@ TOY_CASES: tuple[ToyCase, ...] = (
         target_class_specs=("http://example.org/symbolic-existential#C",),
     ),
     ToyCase(
+        name="toy_signed_contrapositive",
+        schema="data/toys/toy_signed_contrapositive_schema.ttl",
+        data="data/toys/toy_signed_contrapositive_data.ttl",
+        target_class_specs=("http://example.org/signed-contrapositive#NotSource",),
+    ),
+    ToyCase(
+        name="toy_signed_union_resolution",
+        schema="data/toys/toy_signed_union_resolution_schema.ttl",
+        data="data/toys/toy_signed_union_resolution_data.ttl",
+        target_class_specs=("http://example.org/signed-union-resolution#Right",),
+    ),
+    ToyCase(
+        name="toy_signed_anonymous_complement",
+        schema="data/toys/toy_signed_anonymous_complement_schema.ttl",
+        data="data/toys/toy_signed_anonymous_complement_data.ttl",
+        target_class_specs=("http://example.org/signed-anonymous-complement#Certified",),
+    ),
+    ToyCase(
+        name="toy_signed_intersection",
+        schema="data/toys/toy_signed_intersection_schema.ttl",
+        data="data/toys/toy_signed_intersection_data.ttl",
+        target_class_specs=(
+            "http://example.org/signed-intersection#Joint",
+            "http://example.org/signed-intersection#NotJoint",
+        ),
+    ),
+    ToyCase(
+        name="toy_signed_union_nary",
+        schema="data/toys/toy_signed_union_nary_schema.ttl",
+        data="data/toys/toy_signed_union_nary_data.ttl",
+        target_class_specs=("http://example.org/signed-union-nary#C",),
+    ),
+    ToyCase(
+        name="toy_signed_nested_complement",
+        schema="data/toys/toy_signed_nested_complement_schema.ttl",
+        data="data/toys/toy_signed_nested_complement_data.ttl",
+        target_class_specs=("http://example.org/signed-nested-complement#Certified",),
+        expected_fail_reasons={
+            "stratified": "Compound anonymous signed expressions require the planned virtual expression-ID layer.",
+        },
+    ),
+    ToyCase(
+        name="toy_signed_exists_duality",
+        schema="data/toys/toy_signed_exists_duality_schema.ttl",
+        data="data/toys/toy_signed_exists_duality_data.ttl",
+        target_class_specs=("http://example.org/signed-exists-duality#NotA",),
+        expected_fail_reasons={
+            "stratified": "not-exists / forall-not duality is outside the current signed structural fragment.",
+        },
+    ),
+    ToyCase(
         name="toy_sameas_nominal",
         schema="data/toys/toy_sameas_nominal_schema.ttl",
         data="data/toys/toy_sameas_nominal_data.ttl",

@@ -1,0 +1,14 @@
+@prefix ex: <http://example.org/signed-intersection#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:A a owl:Class .
+ex:B a owl:Class .
+ex:Joint a owl:Class ;
+    owl:equivalentClass [ owl:intersectionOf ( ex:A ex:B ) ] .
+ex:NotA a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:A ] .
+ex:NotJoint a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:Joint ] .
+
+# Positive intersection introduction/elimination and the sound direction
+# not A -> not (A and B) are exercised by the data fixture.

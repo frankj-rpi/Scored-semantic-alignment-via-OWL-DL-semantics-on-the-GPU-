@@ -380,6 +380,9 @@ class NativeSchemaMaps:
     negative_intersection_rules: tuple[tuple[tuple[int, ...], int], ...]
     negative_union_bridges: tuple[tuple[int, int], ...]
     negative_union_reverse_bridges: tuple[tuple[tuple[int, ...], int], ...]
+    signed_union_resolution_rules: tuple[tuple[int, tuple[int, ...], int], ...]
+    signed_positive_to_negative_rules: tuple[tuple[int, int], ...]
+    signed_negative_to_positive_rules: tuple[tuple[int, int], ...]
     negative_blocker_specs: dict[int, NativeNegativeBlockerSpec]
 
 
@@ -658,7 +661,47 @@ def build_native_schema_maps(
     atomic_rules: set[tuple[int, int]] = set()
     intersection_rules: set[tuple[tuple[int, ...], int]] = set()
     union_definitions: dict[int, tuple[int, ...]] = {}
+    signed_union_resolution: set[tuple[int, tuple[int, ...], int]] = set()
+    signed_positive_to_negative: set[tuple[int, int]] = set()
+    signed_negative_to_positive: set[tuple[int, int]] = set()
     intersection_id, union_id = prop_id(OWL.intersectionOf), prop_id(OWL.unionOf)
+
+    def complement_member(expression_node: int) -> int | None:
+        heads = [
+            int(dst)
+            for raw_src, raw_prop, dst in edges
+            if int(raw_src) == expression_node and int(raw_prop) == complement_id
+        ]
+        return named_class(heads[0]) if len(heads) == 1 else None
+
+    def add_signed_complement_rules(left_node: int, right_node: int) -> None:
+        left, right = named_class(left_node), named_class(right_node)
+        right_complement = complement_member(right_node)
+        left_complement = complement_member(left_node)
+        if left is not None and right_complement is not None:
+            signed_positive_to_negative.add((left, right_complement))
+        if left_complement is not None and right is not None:
+            signed_negative_to_positive.add((left_complement, right))
+
+    def add_signed_union_resolution(source_node: int, expression_node: int) -> None:
+        source = named_class(source_node)
+        if source is None or union_id is None:
+            return
+        heads = [
+            int(dst)
+            for raw_src, raw_prop, dst in edges
+            if int(raw_src) == expression_node and int(raw_prop) == union_id
+        ]
+        if len(heads) != 1:
+            return
+        members = tuple(named_class(member) for member in rdf_list(heads[0]))
+        if len(members) < 2 or any(member is None for member in members):
+            return
+        member_ids = tuple(int(member) for member in members if member is not None)
+        for consequent in member_ids:
+            exclusions = tuple(member for member in member_ids if member != consequent)
+            signed_union_resolution.add((source, exclusions, consequent))
+
     for src, prop, dst in edges:
         src, prop, dst = int(src), int(prop), int(dst)
         left, right = named_class(src), named_class(dst)
@@ -668,6 +711,9 @@ def build_native_schema_maps(
             negative_complements.add(tuple(sorted((left, right))))
         if prop == subclass_id and left is not None and right is not None:
             atomic_rules.add((left, right))
+        if prop == subclass_id:
+            add_signed_union_resolution(src, dst)
+            add_signed_complement_rules(src, dst)
         if prop == equivalent_class_id:
             if left is not None and right is not None:
                 atomic_rules.update(((left, right), (right, left)))
@@ -693,6 +739,10 @@ def build_native_schema_maps(
                                 intersection_rules.add((tuple(sorted(member_ids)), named))
                             else:
                                 union_definitions[named] = tuple(sorted(member_ids))
+            add_signed_union_resolution(src, dst)
+            add_signed_union_resolution(dst, src)
+            add_signed_complement_rules(src, dst)
+            add_signed_complement_rules(dst, src)
 
     complement_partner: dict[int, int] = {}
     for left, right in negative_complements:
@@ -847,6 +897,9 @@ def build_native_schema_maps(
         negative_intersection_rules=tuple(sorted(intersection_rules)),
         negative_union_bridges=tuple(sorted(union_bridges)),
         negative_union_reverse_bridges=tuple(sorted(union_reverse)),
+        signed_union_resolution_rules=tuple(sorted(signed_union_resolution)),
+        signed_positive_to_negative_rules=tuple(sorted(signed_positive_to_negative)),
+        signed_negative_to_positive_rules=tuple(sorted(signed_negative_to_positive)),
         negative_blocker_specs=negative_blocker_specs,
     )
 

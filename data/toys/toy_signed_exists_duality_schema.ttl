@@ -1,0 +1,16 @@
+@prefix ex: <http://example.org/signed-exists-duality#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:A a owl:Class .
+ex:NotA a owl:Class ; owl:equivalentClass [ owl:complementOf ex:A ] .
+ex:NotExistsA a owl:Class ;
+    owl:equivalentClass [
+        owl:complementOf [
+            a owl:Restriction ; owl:onProperty ex:r ; owl:someValuesFrom ex:A
+        ]
+    ] .
+ex:r a owl:ObjectProperty .
+
+# From NotExistsA(x) and r(x,y), OWL entails NotA(y).  This is the
+# not-exists / forall-not duality boundary, intentionally beyond the current
+# signed structural fragment.
