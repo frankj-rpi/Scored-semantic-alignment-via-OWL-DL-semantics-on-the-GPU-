@@ -13109,19 +13109,36 @@ def materialize_positive_sufficient_class_inferences(
             get_native_schema_maps,
             index_native_sufficient_rule_specs,
         )
+        preflight_node = positive_root.add_child(ProfileNode(
+            name="native_schema_preflight",
+            label="native schema preflight",
+            meta={"category": "tbox_cacheable"},
+        ))
+        preflight_t0 = perf_counter()
         native_preflight_specs = compile_native_sufficient_rule_specs(
             native_preflight_store, schema_file_ids=native_preflight_file_ids,
         )
+        specs_elapsed = (perf_counter() - preflight_t0) * 1000.0
+        preflight_node.add_child(ProfileNode("native_rule_specs", "native rule-spec compilation", specs_elapsed, meta={"category": "tbox_cacheable"}))
+        preflight_t0 = perf_counter()
         native_preflight_maps = get_native_schema_maps(
             native_preflight_store, schema_file_ids=native_preflight_file_ids,
         )
+        maps_elapsed = (perf_counter() - preflight_t0) * 1000.0
+        preflight_node.add_child(ProfileNode("native_schema_maps", "native schema maps", maps_elapsed, meta={"category": "tbox_cacheable"}))
+        preflight_t0 = perf_counter()
         native_preflight_rule_index = index_native_sufficient_rule_specs(native_preflight_specs)
+        index_elapsed = (perf_counter() - preflight_t0) * 1000.0
+        preflight_node.add_child(ProfileNode("native_rule_index", "native rule index", index_elapsed, meta={"category": "tbox_cacheable"}))
         if target_terms and all(term in native_preflight_store.abox.mapping.class_to_idx for term in target_terms):
+            preflight_t0 = perf_counter()
             native_preflight_closure = compute_native_sufficient_rule_dependency_closure(
                 native_preflight_specs,
                 [native_preflight_store.abox.mapping.class_to_idx[term] for term in target_terms],
                 rule_index=native_preflight_rule_index,
             )
+            closure_elapsed = (perf_counter() - preflight_t0) * 1000.0
+            preflight_node.add_child(ProfileNode("native_target_closure", "native target closure", closure_elapsed, meta={"category": "tbox_cacheable"}))
             required_ids = set(native_preflight_closure.inferable_class_ids)
             native_schema_complete = not any(
                 marker.consequent_class_id is None or marker.consequent_class_id in required_ids
@@ -13129,6 +13146,7 @@ def materialize_positive_sufficient_class_inferences(
             )
         else:
             native_schema_complete = not native_preflight_specs.unsupported_axioms
+        preflight_node.elapsed_ms_inclusive = sum(child.elapsed_ms_inclusive for child in preflight_node.children)
     with profiler.scoped("schema_setup", "schema_setup", category="tbox_cacheable") as schema_setup_node:
         t0 = perf_counter()
         if native_schema_complete:
@@ -13287,7 +13305,22 @@ def materialize_positive_sufficient_class_inferences(
     native_sufficient_schema_file_ids = None
     native_sufficient_rule_index = None
     native_shared_closure_active = False
+    # Keep the native schema activation separate from schema compilation and
+    # from the first native ABox assembly.  Both happen before iteration 1,
+    # and without explicit nodes they otherwise appear as positive-reasoning
+    # ``self`` time in the timing tree.
+    native_schema_activation_node: Optional[ProfileNode] = None
+    native_schema_activation_t0: Optional[float] = None
     if fastkg_native_loop_candidate:
+        native_schema_activation_t0 = perf_counter()
+        native_schema_activation_node = positive_root.add_child(
+            ProfileNode(
+                name="native_schema_activation",
+                label="native schema activation",
+                elapsed_ms_inclusive=0.0,
+                meta={"category": "tbox_cacheable"},
+            )
+        )
         # The shared GPU-DL path still keeps reader-derived indexes for
         # super-DAG and unsupported-shape compatibility during migration.
         # Its target closure and per-target DAGs, however, now come from
@@ -13332,7 +13365,7 @@ def materialize_positive_sufficient_class_inferences(
             rule_index=native_sufficient_rule_index,
         )
         timings.dependency_closure_elapsed_ms = (perf_counter() - native_closure_t0) * 1000.0
-        positive_root.children[0].add_child(
+        native_schema_activation_node.add_child(
             ProfileNode(
                 name="dependency_closure_native",
                 label="native dependency closure",
@@ -13450,10 +13483,15 @@ def materialize_positive_sufficient_class_inferences(
         fastkg_native_loop_candidate
         and native_initial_required_classes <= native_initial_class_terms
     )
+    if native_schema_activation_node is not None and native_schema_activation_t0 is not None:
+        native_schema_activation_node.elapsed_ms_inclusive = (
+            perf_counter() - native_schema_activation_t0
+        ) * 1000.0
     if fastkg_native_initial_eligible and seeded_dataset is None:
         # Build the initial ABox directly from the already-parsed global store.
         # This is intentionally outside the iteration timing: it replaces the
         # former compatibility dataset refresh rather than adding another one.
+        native_initial_dataset_t0 = perf_counter()
         native_store = getattr(data_graph, "_fastkg_native_store")
         native_schema_file_ids = getattr(data_graph, "_fastkg_schema_file_ids")
         native_data_file_ids = getattr(data_graph, "_fastkg_data_file_ids")
@@ -13486,6 +13524,15 @@ def materialize_positive_sufficient_class_inferences(
         )
         if preprocessing_plan.materialize_target_roles.enabled and target_terms:
             seeded_dataset = materialize_native_runtime_target_roles(seeded_dataset, target_terms)
+        timings.initial_data_copy_elapsed_ms = (perf_counter() - native_initial_dataset_t0) * 1000.0
+        positive_root.add_child(
+            ProfileNode(
+                name="native_initial_dataset",
+                label="native initial dataset",
+                elapsed_ms_inclusive=timings.initial_data_copy_elapsed_ms,
+                meta={"category": "abox_once"},
+            )
+        )
     can_use_super_dag = False
     if enable_super_dag and use_native_gpu_el_loop and len(target_classes_to_materialize) > 1:
         plan_key = tuple(
