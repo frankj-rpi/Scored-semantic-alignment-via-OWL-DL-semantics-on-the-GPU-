@@ -160,6 +160,10 @@ What it covers:
 - randomly generated fragment-bounded ontologies and ABoxes
 - overlap between TensorKG outputs and Openllet outputs on novel `(node, target)` pairs
 - precision/recall and per-construct-bucket diagnostics
+- opt-in `signed-class-assertion` / `complement` cases: a named complement
+  witness is routed to a target while its contradictory base type is excluded
+  by construction, so negative reasoning is exercised without making random
+  inconsistency the dominant outcome
 
 Why it matters:
 
@@ -221,6 +225,18 @@ Why it matters:
   --device cpu `
   --timeout-seconds 20 `
   --owlapi-home comparison/owlapi-5.5.1
+```
+
+### Signed-class coverage slice
+
+```powershell
+.\.venv\Scripts\python.exe -m src.coverage_harness `
+  --num-cases 20 --max-attempts 80 `
+  --engine-mode stratified --engine-profile gpu-dl `
+  --data-loader both `
+  --constructs signed-class-assertion `
+  --signed-class-assertion-probability 1.0 `
+  --device cpu --timeout-seconds 20
 ```
 
 ### Consistency harness

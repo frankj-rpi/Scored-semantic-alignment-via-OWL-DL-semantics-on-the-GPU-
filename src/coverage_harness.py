@@ -991,6 +991,12 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--signed-class-assertion-probability",
+        type=float,
+        default=0.35,
+        help="Chance that an eligible target receives a consistency-safe signed complement witness.",
+    )
+    parser.add_argument(
         "--constructs",
         nargs="+",
         choices=[
@@ -1010,6 +1016,8 @@ def _parse_args() -> argparse.Namespace:
             "negative-object-property",
             "negative-data-property",
             "has-key",
+            "signed-class-assertion",
+            "complement",
             "ALC",
             "ALCN",
             "all",
@@ -1062,6 +1070,7 @@ def main() -> None:
         disjoint_pair_probability=args.disjoint_pair_probability,
         domain_range_axiom_probability=args.domain_range_axiom_probability,
         target_witness_probability=args.target_witness_probability,
+        signed_class_assertion_probability=args.signed_class_assertion_probability,
         allowed_constructs=expand_construct_specs(tuple(args.constructs)),
     )
     summary = run_coverage_harness(

@@ -60,6 +60,7 @@ CONSTRUCT_PROFILES: Dict[str, Tuple[str, ...]] = {
         "negative-object-property",
         "negative-data-property",
         "has-key",
+        "signed-class-assertion",
         "disjoint",
         "domain",
         "range",
@@ -70,6 +71,7 @@ CONSTRUCT_PROFILES: Dict[str, Tuple[str, ...]] = {
         "union",
         "exists",
         "forall",
+        "signed-class-assertion",
         "disjoint",
     ),
     "ALCN": (
@@ -79,6 +81,7 @@ CONSTRUCT_PROFILES: Dict[str, Tuple[str, ...]] = {
         "exists",
         "forall",
         "geq-cardinality",
+        "signed-class-assertion",
         "disjoint",
     ),
     "OWL-EL": (
@@ -154,6 +157,7 @@ class FragmentGeneratorConfig:
     disjoint_pair_probability: float = 0.10
     domain_range_axiom_probability: float = 0.35
     target_witness_probability: float = 0.0
+    signed_class_assertion_probability: float = 0.35
     allowed_constructs: Tuple[str, ...] = DEFAULT_CONSTRUCTS
 
 
@@ -983,12 +987,49 @@ def generate_random_fragment_case(
 
     target_constructs: Dict[URIRef, Tuple[str, ...]] = {}
     available_named_classes: List[URIRef] = list(primitive_classes)
+    # A generated assertion of ``NotBase(node)`` establishes N(Base(node)).
+    # Keep the corresponding positive primitive assertion out of the random
+    # ABox, so complements exercise signed inference rather than trivially
+    # turning most generated cases inconsistent.
+    protected_negative_types: Set[Tuple[URIRef, URIRef]] = set()
     target_definition_constructs = sorted(
-        construct for construct in allowed_constructs if construct not in {"domain", "range"}
+        construct
+        for construct in allowed_constructs
+        if construct not in {"domain", "range", "complement", "signed-class-assertion"}
     )
 
-    for target_class in target_classes:
+    for target_index, target_class in enumerate(target_classes):
         constructs_used: Set[str] = set()
+        signed_enabled = bool({"signed-class-assertion", "complement"} & allowed_constructs)
+        if (
+            signed_enabled
+            and primitive_classes
+            and rng.random() < config.signed_class_assertion_probability
+        ):
+            # This deliberately forms a one-way, satisfiable gadget:
+            #
+            #   SignedNotBase == not Base
+            #   SignedNotBase -> Target
+            #   witness : SignedNotBase
+            #
+            # It proves Target through a signed class assertion, but does not
+            # also make Target imply Base or otherwise create a forced clash.
+            base_class = rng.choice(primitive_classes)
+            signed_class = URIRef(ns[f"SignedNot{target_index}"])
+            witness = rng.choice(individuals)
+            schema_graph.add((signed_class, RDF.type, OWL.Class))
+            schema_graph.add((signed_class, OWL.complementOf, base_class))
+            schema_graph.add((signed_class, RDFS.subClassOf, target_class))
+            data_graph.add((witness, RDF.type, signed_class))
+            protected_negative_types.add((witness, base_class))
+            target_constructs[target_class] = (
+                "atomic",
+                "complement",
+                "signed-class-assertion",
+                "subclass",
+            )
+            available_named_classes.append(target_class)
+            continue
         num_axioms = rng.randint(config.min_axioms_per_target, config.max_axioms_per_target)
 
         for _ in range(num_axioms):
@@ -1269,14 +1310,18 @@ def generate_random_fragment_case(
                     sorted(set(target_constructs[target_class]) | {"range"} | tags)
                 )
 
-    for idx, left in enumerate(primitive_classes):
-        for right in primitive_classes[idx + 1:]:
-            if rng.random() < config.disjoint_pair_probability:
-                schema_graph.add((left, OWL.disjointWith, right))
+    if "disjoint" in allowed_constructs:
+        for idx, left in enumerate(primitive_classes):
+            for right in primitive_classes[idx + 1:]:
+                if rng.random() < config.disjoint_pair_probability:
+                    schema_graph.add((left, OWL.disjointWith, right))
 
     for individual in individuals:
         for class_term in primitive_classes:
-            if rng.random() < config.type_probability:
+            if (
+                (individual, class_term) not in protected_negative_types
+                and rng.random() < config.type_probability
+            ):
                 data_graph.add((individual, RDF.type, class_term))
 
     for prop_term in object_properties:
@@ -2162,6 +2207,12 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--signed-class-assertion-probability",
+        type=float,
+        default=0.35,
+        help="Chance that an eligible target receives a consistency-safe signed complement witness.",
+    )
+    parser.add_argument(
         "--constructs",
         nargs="+",
         choices=[
@@ -2181,6 +2232,8 @@ def _parse_args() -> argparse.Namespace:
             "negative-object-property",
             "negative-data-property",
             "has-key",
+            "signed-class-assertion",
+            "complement",
             "ALC",
             "ALCN",
             "all",
@@ -2275,6 +2328,7 @@ def main() -> None:
         disjoint_pair_probability=args.disjoint_pair_probability,
         domain_range_axiom_probability=args.domain_range_axiom_probability,
         target_witness_probability=args.target_witness_probability,
+        signed_class_assertion_probability=args.signed_class_assertion_probability,
         allowed_constructs=expand_construct_specs(tuple(args.constructs)),
     )
     auto_augment_domain_range = ("domain" in args.constructs or "range" in args.constructs)

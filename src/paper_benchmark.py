@@ -43,6 +43,10 @@ from .ontology_parse import (
 
 
 DEFAULT_ENGINE_PROFILES = ("gpu-el-lite", "gpu-el", "gpu-el-full")
+# GPU-DL is intentionally absent from the default paper sweep: its broader
+# fragment has different coverage/performance goals.  It remains selectable
+# for an explicit benchmark run.
+SELECTABLE_ENGINE_PROFILES = (*DEFAULT_ENGINE_PROFILES, "gpu-dl")
 DEFAULT_ENGINE_DEVICES = ("cpu", "cuda")
 DEFAULT_ENGINE_MODES = ("stratified", "admissibility", "filtered_admissibility")
 DEFAULT_TARGET_SPECS = ("all-defined-classes",)
@@ -851,8 +855,8 @@ def main() -> None:
         "--profiles",
         nargs="+",
         default=list(DEFAULT_ENGINE_PROFILES),
-        choices=list(DEFAULT_ENGINE_PROFILES),
-        help="Subset of engine profiles to benchmark.",
+        choices=list(SELECTABLE_ENGINE_PROFILES),
+        help="Subset of engine profiles to benchmark; gpu-dl is available only when explicitly selected.",
     )
     parser.add_argument(
         "--devices",
