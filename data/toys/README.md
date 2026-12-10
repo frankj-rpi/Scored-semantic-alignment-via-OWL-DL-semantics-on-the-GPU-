@@ -9,7 +9,9 @@ implementation used to load it.
 
 The shared suite includes equality (`toy_sameas_nominal`, `toy_haskey`, and
 `toy_singleton_nominal`), RDFS domain/range, subclass saturation, and
-property-chain/inverse-role closure, and numeric datatype facets.  The
+property-chain/inverse-role closure, numeric datatype facets, and
+`toy_symbolic_existential`, which checks witness-free propagation through an
+intermediate anonymous existential class expression.  The
 native-runtime smoke test may use
 these same files for graph-free boundary checks, but that is not a separate
 fixture family.

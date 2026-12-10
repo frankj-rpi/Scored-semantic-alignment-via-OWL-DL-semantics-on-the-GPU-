@@ -2715,6 +2715,21 @@ def _load_fastkg_native_runtime_dataset(
         raise ValueError("A supplied fastkg store requires schema and data file IDs.")
     schema_file_ids = tuple(int(file_id) for file_id in schema_file_ids)
     data_file_ids = tuple(int(file_id) for file_id in data_file_ids)
+    # The graph-free sufficient-rule compiler can introduce deterministic
+    # virtual classes for supported anonymous expressions.  Discover them
+    # before KGraph construction so a later stratified pass never needs to
+    # rebuild its vocabulary merely to route a symbolic class-membership fact.
+    # ``extra_schema_class_terms`` remains an optional caller cache; union it
+    # with the authoritative ID-native extraction for correctness.
+    from .native_schema import compile_native_sufficient_rule_specs
+    native_sufficient_helpers = compile_native_sufficient_rule_specs(
+        store,
+        schema_file_ids=schema_file_ids,
+    ).synthetic_helper_terms
+    extra_schema_class_terms = tuple(sorted(
+        set(extra_schema_class_terms) | set(native_sufficient_helpers),
+        key=_term_sort_key,
+    ))
     if materialize_singleton_nominals is None:
         materialize_singleton_nominals = materialize_identity_axioms
     timings = PreprocessingTimings(used_native_abox_lowering=True)
@@ -8552,6 +8567,57 @@ def _supported_anonymous_class_helper_term(
         return None
     union_head = ontology_graph.value(expr, OWL.unionOf)
     if isinstance(union_head, BNode):
+        return _anonymous_class_helper_term(
+            expr,
+            rendered_expr=describe_owl_expression(ontology_graph, expr),
+        )
+
+    # A RHS existential normally needs no class-vocabulary entry: materializing
+    # a fresh r-successor is deliberately outside this bounded positive
+    # fragment.  It *does* need one when the same structural expression is an
+    # intermediate class in a supported dependency chain, for example:
+    #
+    #   A  rdfs:subClassOf  _:exists .
+    #   _:exists owl:onProperty r ; owl:someValuesFrom B .
+    #   _:exists rdfs:subClassOf C .
+    #
+    # In that case the helper records the sound, witness-free membership fact
+    # ``A -> H_exists`` so the existing ``H_exists -> C`` bridge can fire.  It
+    # is a virtual class predicate only; it never stands for a concrete ABox
+    # individual or an r-edge.
+    restriction_types = set(ontology_graph.objects(expr, RDF.type))
+    has_supported_exists_shape = (
+        OWL.Restriction in restriction_types
+        and ontology_graph.value(expr, OWL.onProperty) is not None
+        and ontology_graph.value(expr, OWL.someValuesFrom) is not None
+    )
+    if not has_supported_exists_shape:
+        return None
+    # RDF syntax is allowed to use distinct blank nodes for structurally equal
+    # class expressions.  Use the same structural rendering that keys the
+    # helper term, so ``A -> _:e1`` and ``_:e2 -> C`` still compose when e1
+    # and e2 both denote exists(r, B).
+    rendered_expr = describe_owl_expression(ontology_graph, expr)
+    peers = {
+        candidate
+        for triple in ontology_graph
+        for candidate in (triple[0], triple[2])
+        if isinstance(candidate, BNode)
+        and describe_owl_expression(ontology_graph, candidate) == rendered_expr
+    }
+    is_rhs = any(
+        any(ontology_graph.triples((None, RDFS.subClassOf, peer)))
+        or any(ontology_graph.triples((None, OWL.equivalentClass, peer)))
+        or any(ontology_graph.triples((peer, OWL.equivalentClass, None)))
+        for peer in peers
+    )
+    is_lhs = any(
+        any(ontology_graph.triples((peer, RDFS.subClassOf, None)))
+        or any(ontology_graph.triples((peer, OWL.equivalentClass, None)))
+        or any(ontology_graph.triples((None, OWL.equivalentClass, peer)))
+        for peer in peers
+    )
+    if is_rhs and is_lhs:
         return _anonymous_class_helper_term(
             expr,
             rendered_expr=describe_owl_expression(ontology_graph, expr),

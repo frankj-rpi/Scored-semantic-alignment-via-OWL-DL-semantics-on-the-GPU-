@@ -82,6 +82,12 @@ TOY_CASES: tuple[ToyCase, ...] = (
         data="data/toys/toy_people_data.ttl",
     ),
     ToyCase(
+        name="toy_symbolic_existential",
+        schema="data/toys/toy_symbolic_existential_schema.ttl",
+        data="data/toys/toy_symbolic_existential_data.ttl",
+        target_class_specs=("http://example.org/symbolic-existential#C",),
+    ),
+    ToyCase(
         name="toy_sameas_nominal",
         schema="data/toys/toy_sameas_nominal_schema.ttl",
         data="data/toys/toy_sameas_nominal_data.ttl",

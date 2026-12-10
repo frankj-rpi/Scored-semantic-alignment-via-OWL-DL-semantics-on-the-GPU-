@@ -1148,24 +1148,72 @@ def compile_native_sufficient_rule_specs(
                 heads = values(expr, predicate)
                 if len(heads) == 1:
                     return label + "(" + ", ".join(render_expression(member, seen) for member in rdf_list(heads[0])) + ")"
+            # Keep the helper identity for an anonymous existential aligned
+            # with describe_owl_expression() in the reader compiler.  This
+            # structural key is intentionally about a class expression, not
+            # an ABox witness individual.
+            if restriction_id in typed_by_node.get(expr, set()):
+                property_nodes = values(expr, on_property_id)
+                fillers = values(expr, some_values_id)
+                if len(property_nodes) == 1 and len(fillers) == 1:
+                    property_term = mapping.node_terms[property_nodes[0]]
+                    if isinstance(property_term, URIRef):
+                        rendered_property = property_term.n3()
+                    else:
+                        inverse_targets = values(property_nodes[0], inverse_id)
+                        if len(inverse_targets) != 1:
+                            return term.n3()
+                        inverse_term = mapping.node_terms[inverse_targets[0]]
+                        if not isinstance(inverse_term, URIRef):
+                            return term.n3()
+                        rendered_property = inverse_term.n3() + "^-1"
+                    return f"exists({rendered_property}, {render_expression(fillers[0], seen)})"
         return term.n3()
 
     def helper_for(expr: int) -> URIRef | None:
         conditions = normalize(expr)
-        if conditions is None or len(conditions) != 1 or conditions[0].kind != "union":
+        if conditions is None or len(conditions) != 1:
+            return None
+        kind = conditions[0].kind
+        is_intermediate_exists = False
+        if kind == "exists":
+            # Match structurally equal restriction blank nodes as well as a
+            # literally shared one.  RDF permits separate bnode spellings for
+            # the two appearances of the same OWL class expression.
+            structural_key = render_expression(expr)
+            peers = [
+                candidate
+                for candidate in outgoing
+                if (candidate_conditions := normalize(candidate)) is not None
+                and len(candidate_conditions) == 1
+                and candidate_conditions[0].kind == "exists"
+                and render_expression(candidate) == structural_key
+            ]
+            has_rhs = any(
+                bool(incoming.get((subclass_id, peer), ()))
+                or bool(incoming.get((equivalent_id, peer), ()))
+                or bool(values(peer, equivalent_id))
+                for peer in peers
+            )
+            has_lhs = any(
+                bool(values(peer, subclass_id))
+                or bool(incoming.get((equivalent_id, peer), ()))
+                or bool(values(peer, equivalent_id))
+                for peer in peers
+            )
+            is_intermediate_exists = has_rhs and has_lhs
+        if kind != "union" and not is_intermediate_exists:
             return None
         digest = hashlib.sha1(render_expression(expr).encode("utf-8")).hexdigest()
         term = URIRef(f"urn:dag:anon-class:{digest}")
         helper_terms.add(term)
         return term
 
-    # Allocate virtual helper IDs from the complete structural union set before
-    # compiling rules.  A union helper may be a Horn-safe *consequent*, not
-    # only an antecedent bridge, so allocation cannot depend on traversal
-    # order.
+    # Allocate virtual helper IDs before compiling rules.  Besides existing
+    # union helpers, this includes only existential restrictions that are
+    # genuinely intermediate RHS/LHS dependency nodes.
     for expression in outgoing:
-        if values(expression, union_id):
-            helper_for(expression)
+        helper_for(expression)
     ordered_helpers = tuple(sorted(helper_terms, key=str))
     helper_ids = {term: len(mapping.class_terms) + offset for offset, term in enumerate(ordered_helpers)}
 

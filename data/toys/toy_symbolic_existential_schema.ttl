@@ -1,0 +1,24 @@
+@prefix ex: <http://example.org/symbolic-existential#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:A a owl:Class .
+ex:B a owl:Class .
+ex:C a owl:Class .
+ex:r a owl:ObjectProperty .
+
+# This is intentionally a witness-free completion case.  A membership entails
+# membership in the anonymous class expression exists(r, B), and that class
+# expression entails C.  The GPU-DL materializer must infer C for an A
+# individual without adding an r edge or a new B individual.
+ex:A rdfs:subClassOf [
+    a owl:Restriction ;
+    owl:onProperty ex:r ;
+    owl:someValuesFrom ex:B
+] .
+
+[
+    a owl:Restriction ;
+    owl:onProperty ex:r ;
+    owl:someValuesFrom ex:B
+] rdfs:subClassOf ex:C .

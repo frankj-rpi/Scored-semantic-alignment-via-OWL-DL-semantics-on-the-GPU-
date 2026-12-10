@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/symbolic-existential#> .
+
+ex:alice a ex:A .
