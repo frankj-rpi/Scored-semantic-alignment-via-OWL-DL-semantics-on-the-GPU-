@@ -9,6 +9,8 @@ import AlignmentProofs.TensorKG.Compilation
 import AlignmentProofs.TensorKG.Initialization
 import AlignmentProofs.TensorKG.Iteration
 import AlignmentProofs.TensorKG.Materialization
+import AlignmentProofs.TensorKG.StateOrder
+import AlignmentProofs.TensorKG.Termination
 
 import AlignmentProofs.Proofs.Evaluation
 import AlignmentProofs.Proofs.Inference
@@ -16,3 +18,5 @@ import AlignmentProofs.Proofs.Compilation
 import AlignmentProofs.Proofs.Initialization
 import AlignmentProofs.Proofs.Iteration
 import AlignmentProofs.Proofs.Soundness
+import AlignmentProofs.Proofs.Monotonicity
+import AlignmentProofs.Proofs.Termination
