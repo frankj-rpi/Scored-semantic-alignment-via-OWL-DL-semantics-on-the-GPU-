@@ -26,11 +26,25 @@ def eval_dag_score_matrix(
         where scores[v, i] is the score of DAG node i at graph node v.
     """
 
-    device = torch.device(device)
+    requested_device = torch.device(device)
     offsets_p = graph.offsets_p
     neighbors_p = graph.neighbors_p
     node_types = graph.node_types
-    if node_types.device != device:
+    # ``torch.device("cuda")`` is deliberately index-unspecified and does
+    # not compare equal to a tensor's concrete ``cuda:0`` device.  A
+    # DAGReasoner prepares its KGraph once on the latter.  Treat the omitted
+    # index as compatible with that prepared device; otherwise every DAG
+    # evaluation would rebuild all property source indexes despite the graph
+    # already being resident on the requested GPU.
+    graph_device = node_types.device
+    graph_is_on_requested_device = (
+        graph_device.type == requested_device.type
+        and (requested_device.index is None or graph_device.index == requested_device.index)
+    )
+    if graph_is_on_requested_device:
+        device = graph_device
+    else:
+        device = requested_device
         offsets_p = [off.to(device) for off in graph.offsets_p]
         neighbors_p = [neigh.to(device) for neigh in graph.neighbors_p]
         node_types = graph.node_types.to(device)
@@ -51,15 +65,11 @@ def eval_dag_score_matrix(
         src_index_p = graph.src_index_p
         dst_index_p = graph.dst_index_p
     else:
-        src_index_p = []
-        dst_index_p = []
-        nodes = torch.arange(num_nodes, device=device, dtype=torch.long)
-
-        for offsets, neighbors in zip(offsets_p, neighbors_p):
-            deg = offsets[1:] - offsets[:-1]
-            src_index = torch.repeat_interleave(nodes, deg)
-            src_index_p.append(src_index)
-            dst_index_p.append(neighbors.long())
+        # A non-prepared graph is only used for a single evaluation, so keep
+        # the same lazy representation locally rather than eagerly expanding
+        # every property into COO form.
+        src_index_p = [None] * len(offsets_p)
+        dst_index_p = [None] * len(neighbors_p)
 
     scores = torch.zeros((num_nodes, num_constraints), device=device)
     segment_layout_cache = graph.segment_layout_cache
@@ -84,6 +94,13 @@ def eval_dag_score_matrix(
     ) -> tuple[torch.Tensor, torch.Tensor]:
         forward_src = src_index_p[prop_idx]
         forward_dst = dst_index_p[prop_idx]
+        if forward_src is None or forward_dst is None:
+            offsets = offsets_p[prop_idx]
+            nodes = torch.arange(num_nodes, device=device, dtype=torch.long)
+            forward_src = torch.repeat_interleave(nodes, offsets[1:] - offsets[:-1])
+            forward_dst = neighbors_p[prop_idx].long()
+            src_index_p[prop_idx] = forward_src
+            dst_index_p[prop_idx] = forward_dst
 
         if direction == TraversalDirection.FORWARD:
             return forward_src, forward_dst

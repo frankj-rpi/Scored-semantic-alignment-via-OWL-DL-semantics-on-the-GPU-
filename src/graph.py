@@ -17,8 +17,10 @@ class KGraph:
     literal_numeric_value: Optional[torch.Tensor] = None  # [num_nodes], NaN where non-numeric
     reflexive_prop_mask: Optional[torch.Tensor] = None  # [num_props], 1 where property is reflexive
     transitive_prop_families: Optional[list[torch.Tensor]] = None  # per prop, property indices participating in transitive closure
-    src_index_p: Optional[list[torch.Tensor]] = None
-    dst_index_p: Optional[list[torch.Tensor]] = None
+    # Device-local COO views of CSR relations.  They are populated lazily by
+    # DAG evaluation only for properties a compiled constraint actually uses.
+    src_index_p: Optional[list[Optional[torch.Tensor]]] = None
+    dst_index_p: Optional[list[Optional[torch.Tensor]]] = None
     sameas_canonical_node_idx: Optional[torch.Tensor] = None  # [num_nodes], canonical representative index per node
     different_from_pairs: Optional[frozenset[tuple[int, int]]] = None  # undirected certified distinctness pairs
     different_from_pair_codes: Optional[torch.Tensor] = None  # sorted min(i,j)*N+max(i,j), device-resident lookup index
@@ -69,14 +71,11 @@ def prepare_kgraph_for_device(
         else graph.different_from_pair_codes.to(target_device)
     )
 
-    nodes = torch.arange(graph.num_nodes, device=target_device, dtype=torch.long)
-    src_index_p: list[torch.Tensor] = []
-    dst_index_p: list[torch.Tensor] = []
-    for offsets, neighbors in zip(offsets_p, neighbors_p):
-        deg = offsets[1:] - offsets[:-1]
-        src_index = torch.repeat_interleave(nodes, deg)
-        src_index_p.append(src_index)
-        dst_index_p.append(neighbors.long())
+    # Constructing COO source arrays for every property is expensive on RDF
+    # vocabularies with many unused predicates.  The evaluator fills these
+    # slots on demand and retains them for later DAGs/iterations.
+    src_index_p: list[Optional[torch.Tensor]] = [None] * len(offsets_p)
+    dst_index_p: list[Optional[torch.Tensor]] = [None] * len(neighbors_p)
 
     return KGraph(
         num_nodes=graph.num_nodes,

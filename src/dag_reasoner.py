@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import List, Optional, Dict, Tuple
+from time import perf_counter
 
 import torch
 
@@ -37,7 +38,9 @@ class DAGReasoner:
         self.graph = graph
         self.device = device
         self.sim_class = sim_class
+        device_prepare_t0 = perf_counter()
         self.eval_graph = prepare_kgraph_for_device(graph, device)
+        self.kgraph_device_prepare_elapsed_ms = (perf_counter() - device_prepare_t0) * 1000.0
 
         self._concepts: List[ConceptSpec] = []
         self._last_scores: Optional[torch.Tensor] = None  # [num_nodes, num_concepts]

@@ -154,6 +154,7 @@ class EngineQueryResult(BackendQueryResult):
     kgraph_literal_feature_elapsed_ms: float = 0.0
     kgraph_adjacency_elapsed_ms: float = 0.0
     sameas_passes_elapsed_ms: Optional[List[float]] = None
+    stratified_positive_cuda_device_init_elapsed_ms: float = 0.0
     stratified_positive_reasoner_setup_elapsed_ms: float = 0.0
     dag_compile_elapsed_ms: float = 0.0
     dag_eval_elapsed_ms: float = 0.0
@@ -173,6 +174,7 @@ class EngineQueryResult(BackendQueryResult):
     dag_requested_device: str = "cpu"
     dag_effective_device: str = "cpu"
     torch_cuda_available: Optional[bool] = None
+    cuda_device_init_elapsed_ms: float = 0.0
     dag_stats_by_target: Optional[Dict[URIRef, "DAGStats"]] = None
     super_dag_plan: Optional[SuperDAGExecutionPlan] = None
     profile_tree: Optional[ProfileNode] = None
@@ -1138,6 +1140,7 @@ def _build_engine_profile_tree(engine_result: EngineQueryResult) -> tuple[Profil
                 iteration_total = (
                     scan_total
                     + iteration_timing.dataset_build_elapsed_ms
+                    + iteration_timing.cuda_device_init_elapsed_ms
                     + iteration_timing.reasoner_setup_elapsed_ms
                     + iteration_timing.dag_compile_elapsed_ms
                     + iteration_timing.dag_eval_elapsed_ms
@@ -1234,6 +1237,8 @@ def _build_engine_profile_tree(engine_result: EngineQueryResult) -> tuple[Profil
                     ):
                         if elapsed:
                             internals_iter.add_child(ProfileNode(name, label, elapsed, meta={"category": "host_runtime"}))
+                if iteration_timing.cuda_device_init_elapsed_ms:
+                    iteration_node.add_child(ProfileNode("cuda_device_init", "CUDA device initialization (cold)", iteration_timing.cuda_device_init_elapsed_ms, meta={"category": "device_runtime", "device": engine_result.dag_effective_device}))
                 if iteration_timing.reasoner_setup_elapsed_ms:
                     iteration_node.add_child(ProfileNode("reasoner_setup", "reasoner setup", iteration_timing.reasoner_setup_elapsed_ms, meta={"category": "host_runtime", "device": engine_result.dag_effective_device}))
                 if iteration_timing.dag_compile_elapsed_ms:
@@ -1599,6 +1604,11 @@ def format_engine_timing_breakdown(
         f"effective={engine_result.dag_effective_device}, "
         f"torch.cuda.is_available={cuda_status}"
     )
+    if engine_result.cuda_device_init_elapsed_ms:
+        lines.append(
+            "  - CUDA device initialization (cold, excluded from engine total): "
+            f"{_format_elapsed_seconds(engine_result.cuda_device_init_elapsed_ms)}"
+        )
     stage_summary = _build_engine_stage_summary(root, engine_result)
     if any(elapsed > 0.0 for _label, elapsed in stage_summary):
         lines.append("  - stage summary:")
@@ -2705,9 +2715,14 @@ def run_engine_queries(
     device_to_use = "cpu" if dag_effective_device == "unavailable" else dag_effective_device
     process_memory_start_bytes, _process_memory_initial_peak_bytes = _get_process_memory_snapshot()
     cuda_memory_device: Optional[torch.device] = None
+    cuda_device_init_elapsed_ms = 0.0
     if dag_effective_device == "cuda":
         try:
             cuda_memory_device = torch.device("cuda")
+            if not torch.cuda.is_initialized():
+                cuda_init_t0 = perf_counter()
+                torch.cuda.init()
+                cuda_device_init_elapsed_ms = (perf_counter() - cuda_init_t0) * 1000.0
             torch.cuda.reset_peak_memory_stats(cuda_memory_device)
         except Exception:
             cuda_memory_device = None
@@ -2879,6 +2894,7 @@ def run_engine_queries(
             stratified_positive_avg_dataset_build_elapsed_ms = positive_timings.avg_dataset_build_elapsed_ms
             stratified_positive_avg_dag_compile_elapsed_ms = positive_timings.avg_dag_compile_elapsed_ms
             stratified_positive_avg_dag_eval_elapsed_ms = positive_timings.avg_dag_eval_elapsed_ms
+            stratified_positive_cuda_device_init_elapsed_ms = positive_timings.cuda_device_init_elapsed_ms
             stratified_positive_reasoner_setup_elapsed_ms = positive_timings.reasoner_setup_elapsed_ms
             stratified_positive_assertion_update_elapsed_ms = positive_timings.assertion_update_elapsed_ms
             stratified_iteration_timings = positive_timings.iteration_timings
@@ -3599,6 +3615,7 @@ def run_engine_queries(
             stratified_positive_avg_dataset_build_elapsed_ms = positive_timings.avg_dataset_build_elapsed_ms
             stratified_positive_avg_dag_compile_elapsed_ms = positive_timings.avg_dag_compile_elapsed_ms
             stratified_positive_avg_dag_eval_elapsed_ms = positive_timings.avg_dag_eval_elapsed_ms
+            stratified_positive_cuda_device_init_elapsed_ms = positive_timings.cuda_device_init_elapsed_ms
             stratified_positive_reasoner_setup_elapsed_ms = positive_timings.reasoner_setup_elapsed_ms
             stratified_positive_assertion_update_elapsed_ms = positive_timings.assertion_update_elapsed_ms
             stratified_iteration_timings = positive_timings.iteration_timings
@@ -3767,6 +3784,7 @@ def run_engine_queries(
         kgraph_literal_feature_elapsed_ms=kgraph_literal_feature_elapsed_ms,
         kgraph_adjacency_elapsed_ms=kgraph_adjacency_elapsed_ms,
         sameas_passes_elapsed_ms=sameas_passes_elapsed_ms,
+        stratified_positive_cuda_device_init_elapsed_ms=stratified_positive_cuda_device_init_elapsed_ms,
         stratified_positive_reasoner_setup_elapsed_ms=stratified_positive_reasoner_setup_elapsed_ms,
         dag_compile_elapsed_ms=dag_compile_elapsed_ms,
         dag_eval_elapsed_ms=dag_eval_elapsed_ms,
@@ -3786,6 +3804,7 @@ def run_engine_queries(
         dag_requested_device=dag_requested_device,
         dag_effective_device=dag_effective_device,
         torch_cuda_available=torch_cuda_available,
+        cuda_device_init_elapsed_ms=cuda_device_init_elapsed_ms,
         dag_stats_by_target=(dag_stats_by_target or None),
         super_dag_plan=(
             stratified_result.positive_result.super_dag_plan

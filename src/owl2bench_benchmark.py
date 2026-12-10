@@ -64,7 +64,7 @@ def run_owl2bench_benchmark(
     modes: Sequence[str],
     device: str = "cpu",
     threshold: float = 0.999,
-    include_literals: bool = True,
+    include_literals: Optional[bool] = None,
     include_type_edges: bool = False,
     profile: Optional[str] = None,
     materialize_hierarchy: Optional[bool] = None,
@@ -102,6 +102,15 @@ def run_owl2bench_benchmark(
         materialize_target_roles=materialize_target_roles,
         augment_property_domain_range=augment_property_domain_range,
         enable_negative_verification=enable_negative_verification,
+    )
+    # EL Boolean materialization does not need datatype values as score rows;
+    # keep their lifting opt-in there. GPU-DL retains literals by default for
+    # its datatype-aware evaluation features.
+    normalized_profile = PROFILE_ALIASES.get((profile or "default").lower(), profile or "default")
+    effective_include_literals = (
+        include_literals
+        if include_literals is not None
+        else normalized_profile not in {"gpu-el-lite", "gpu-el", "gpu-el-full", "gpu-el-verify"}
     )
     super_dag = resolve_super_dag_mode(super_dag, profile)
     schema_graph = load_rdflib_graph(
@@ -165,7 +174,7 @@ def run_owl2bench_benchmark(
                 data_graph=data_graph,
                 target_class_specs=target_class_specs,
                 engine_mode=engine_mode,
-                include_literals=include_literals,
+                include_literals=effective_include_literals,
                 include_type_edges=include_type_edges,
                 materialize_hierarchy=profile_options.materialize_hierarchy,
                 augment_property_domain_range=profile_options.augment_property_domain_range,
@@ -189,7 +198,7 @@ def run_owl2bench_benchmark(
             target_classes=resolution.resolved_targets,
             device=device,
             threshold=threshold,
-            include_literals=include_literals,
+            include_literals=effective_include_literals,
             include_type_edges=include_type_edges,
             materialize_hierarchy=profile_options.materialize_hierarchy,
             materialize_horn_safe_domain_range=profile_options.materialize_horn_safe_domain_range,
@@ -378,7 +387,7 @@ def main() -> None:
         action="store_false",
         help="Disable literal lifting explicitly.",
     )
-    parser.set_defaults(include_literals=True)
+    parser.set_defaults(include_literals=None)
     parser.add_argument("--include-type-edges", action="store_true")
     hierarchy_group = parser.add_mutually_exclusive_group()
     hierarchy_group.add_argument(

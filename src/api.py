@@ -162,7 +162,7 @@ class TensorKG:
                     data_paths=data_list,
                     data_loader=self.data_loader,
                     rdf_compatibility="forbid",
-                    include_literals=True,
+                    include_literals=self._effective_include_literals(self.profile),
                     materialize_hierarchy=bool(self.native_materialize_hierarchy),
                     materialize_atomic_domain_range=self.native_materialize_atomic_domain_range,
                     materialize_horn_safe_domain_range=bool(self.native_materialize_horn_safe_domain_range),

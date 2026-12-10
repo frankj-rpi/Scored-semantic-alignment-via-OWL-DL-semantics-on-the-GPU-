@@ -529,6 +529,8 @@ class MaterializationIterationTiming:
     kgraph_negative_helper_elapsed_ms: float = 0.0
     kgraph_literal_feature_elapsed_ms: float = 0.0
     kgraph_adjacency_elapsed_ms: float = 0.0
+    cuda_device_init_elapsed_ms: float = 0.0
+    kgraph_device_prepare_elapsed_ms: float = 0.0
     reasoner_setup_elapsed_ms: float = 0.0
     dag_compile_elapsed_ms: float = 0.0
     dag_eval_elapsed_ms: float = 0.0
@@ -1443,6 +1445,8 @@ class PositiveMaterializationTimings:
     kgraph_literal_feature_elapsed_ms: float = 0.0
     kgraph_adjacency_elapsed_ms: float = 0.0
     dataset_build_elapsed_ms: float = 0.0
+    cuda_device_init_elapsed_ms: float = 0.0
+    kgraph_device_prepare_elapsed_ms: float = 0.0
     reasoner_setup_elapsed_ms: float = 0.0
     dag_compile_elapsed_ms: float = 0.0
     dag_eval_elapsed_ms: float = 0.0
@@ -1488,6 +1492,7 @@ class PositiveMaterializationTimings:
             return 0.0
         return sum(
             t.dataset_build_elapsed_ms
+            + t.cuda_device_init_elapsed_ms
             + t.reasoner_setup_elapsed_ms
             + t.dag_compile_elapsed_ms
             + t.dag_eval_elapsed_ms
@@ -2722,6 +2727,7 @@ def _load_fastkg_native_runtime_dataset(
     emit_equality_edges: bool = True,
     canonicalize_identity_components: bool = False,
     extra_schema_class_terms: Sequence[Identifier] = (),
+    include_literals: bool = True,
 ) -> ReasoningDataset:
     """Lower the bounded fastkg-only baseline without materializing Graphs.
 
@@ -2888,6 +2894,15 @@ def _load_fastkg_native_runtime_dataset(
                 canonicalize_components=canonicalize_identity_components,
             )
             timings.sameas_elapsed_ms = (perf_counter() - t0) * 1000.0
+    # Literal values are retained through native preprocessing (notably the
+    # HasKey signature pass) but Boolean EL evaluation does not need a score
+    # row or CSR slot for every datatype value.  Project them out only after
+    # all literal-sensitive closure has completed.  This is deliberately a
+    # lowering decision, not a parser decision: ``store`` continues to hold
+    # the complete RDF vocabulary for any later native preprocessing rebuild.
+    if not include_literals:
+        native_abox = _without_native_abox_literals(native_abox)
+
     t0 = perf_counter()
     kg = native_abox_to_kgraph(native_abox, preprocessing_timings=timings)
     timings.kgraph_build_elapsed_ms = (perf_counter() - t0) * 1000.0
@@ -7351,6 +7366,24 @@ def subset_native_abox(native_abox: NativeABox, *, type_mask: Optional[np.ndarra
     return NativeABox(mapping=mapping, type_src=remap[type_src], type_cls=type_cls, edge_src=remap[edge_src].astype(np.int32), edge_prop=edge_prop, edge_dst=remap[edge_dst].astype(np.int32), literal_datatype_idx=native_abox.literal_datatype_idx[torch.from_numpy(used)], literal_numeric_value=native_abox.literal_numeric_value[torch.from_numpy(used)])
 
 
+def _without_native_abox_literals(native_abox: NativeABox) -> NativeABox:
+    """Project datatype-value terms out of an ABox after native preprocessing.
+
+    RDF literals remain available in the parser-global ``NativeRDFStore`` for
+    HasKey and other preprocessing passes.  Once those passes have completed,
+    they are not individual candidates for Boolean class materialization and
+    retaining them would make every score plane and property CSR array scale
+    with the number of distinct datatype values.
+    """
+    literal_nodes = native_abox.literal_datatype_idx.detach().cpu().numpy() >= 0
+    type_mask = ~literal_nodes[native_abox.type_src]
+    edge_mask = ~(
+        literal_nodes[native_abox.edge_src]
+        | literal_nodes[native_abox.edge_dst]
+    )
+    return subset_native_abox(native_abox, type_mask=type_mask, edge_mask=edge_mask)
+
+
 def filter_native_abox_to_assertions(native_abox: NativeABox) -> NativeABox:
     """Remove TBox/RBox syntax from a mixed RDF payload before KGraph lowering."""
     tbox_props = {RDFS.subClassOf, RDFS.subPropertyOf, RDFS.domain, RDFS.range, OWL.equivalentClass, OWL.equivalentProperty, OWL.disjointWith, OWL.propertyDisjointWith, OWL.inverseOf, OWL.propertyChainAxiom, OWL.intersectionOf, OWL.unionOf, OWL.complementOf, OWL.oneOf, OWL.onProperty, OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minCardinality, OWL.maxCardinality, OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality, OWL.qualifiedCardinality, OWL.hasSelf, OWL.hasKey, OWL.members, OWL.distinctMembers, RDF.first, RDF.rest, OWL.sourceIndividual, OWL.assertionProperty, OWL.targetIndividual, OWL.targetValue}
@@ -7689,8 +7722,8 @@ def load_reasoning_dataset(
             unsupported.append("missing combined schema/data file inputs")
         if schema_formats is not None or data_formats is not None:
             unsupported.append("explicit per-file syntax overrides")
-        if not include_literals or include_type_edges:
-            unsupported.append("literal/type-edge compatibility options")
+        if include_type_edges:
+            unsupported.append("type-edge compatibility option")
         requested_passes = (
             materialize_target_roles,
         )
@@ -7722,6 +7755,7 @@ def load_reasoning_dataset(
             materialize_atomic_domain_range=bool(materialize_atomic_domain_range),
             materialize_horn_safe_domain_range=bool(materialize_horn_safe_domain_range),
             import_schema_individuals=bool(import_schema_individuals),
+            include_literals=include_literals,
         )
     # The combined parser and schema reader are native, but dataset assembly
     # still supplies Graph compatibility views to preprocessing/query planning.
@@ -13059,14 +13093,53 @@ def materialize_positive_sufficient_class_inferences(
     iterations = 0
     closure: Optional[TargetDependencyClosure] = None
     target_terms = [URIRef(term) if isinstance(term, str) else term for term in target_classes] if target_classes else None
+    # Establish native coverage before paying for reader-derived rule
+    # extraction.  The reader compiler remains the exact fallback for a
+    # schema containing any native-marked unsupported shape.
+    native_preflight_store = getattr(data_graph, "_fastkg_native_store", None)
+    native_preflight_file_ids = getattr(data_graph, "_fastkg_schema_file_ids", None)
+    native_preflight_specs = None
+    native_preflight_maps = None
+    native_preflight_rule_index = None
+    native_schema_complete = False
+    if native_preflight_store is not None and not include_type_edges:
+        from .native_schema import (
+            compile_native_sufficient_rule_specs,
+            compute_native_sufficient_rule_dependency_closure,
+            get_native_schema_maps,
+            index_native_sufficient_rule_specs,
+        )
+        native_preflight_specs = compile_native_sufficient_rule_specs(
+            native_preflight_store, schema_file_ids=native_preflight_file_ids,
+        )
+        native_preflight_maps = get_native_schema_maps(
+            native_preflight_store, schema_file_ids=native_preflight_file_ids,
+        )
+        native_preflight_rule_index = index_native_sufficient_rule_specs(native_preflight_specs)
+        if target_terms and all(term in native_preflight_store.abox.mapping.class_to_idx for term in target_terms):
+            native_preflight_closure = compute_native_sufficient_rule_dependency_closure(
+                native_preflight_specs,
+                [native_preflight_store.abox.mapping.class_to_idx[term] for term in target_terms],
+                rule_index=native_preflight_rule_index,
+            )
+            required_ids = set(native_preflight_closure.inferable_class_ids)
+            native_schema_complete = not any(
+                marker.consequent_class_id is None or marker.consequent_class_id in required_ids
+                for marker in native_preflight_specs.unsupported_axioms
+            )
+        else:
+            native_schema_complete = not native_preflight_specs.unsupported_axioms
     with profiler.scoped("schema_setup", "schema_setup", category="tbox_cacheable") as schema_setup_node:
         t0 = perf_counter()
-        base_rule_set = collect_normalized_sufficient_condition_rules(schema_graph)
+        if native_schema_complete:
+            base_rule_set = NormalizedSufficientRuleSet(rules=[], skipped_axioms=[])
+        else:
+            base_rule_set = collect_normalized_sufficient_condition_rules(schema_graph)
         timings.rule_extraction_elapsed_ms = (perf_counter() - t0) * 1000.0
         schema_setup_node.add_child(
             ProfileNode(
                 name="rule_extraction",
-                label="rule extraction",
+                label=("native rule specs" if native_schema_complete else "rule extraction"),
                 elapsed_ms_inclusive=timings.rule_extraction_elapsed_ms,
                 meta={"category": "tbox_cacheable"},
             )
@@ -13227,17 +13300,17 @@ def materialize_positive_sufficient_class_inferences(
             index_native_sufficient_rule_specs,
         )
 
-        native_sufficient_store = getattr(data_graph, "_fastkg_native_store")
-        native_sufficient_schema_file_ids = getattr(data_graph, "_fastkg_schema_file_ids")
-        native_sufficient_rule_specs = compile_native_sufficient_rule_specs(
+        native_sufficient_store = native_preflight_store
+        native_sufficient_schema_file_ids = native_preflight_file_ids
+        native_sufficient_rule_specs = native_preflight_specs or compile_native_sufficient_rule_specs(
             native_sufficient_store,
             schema_file_ids=native_sufficient_schema_file_ids,
         )
-        native_sufficient_schema_maps = get_native_schema_maps(
+        native_sufficient_schema_maps = native_preflight_maps or get_native_schema_maps(
             native_sufficient_store,
             schema_file_ids=native_sufficient_schema_file_ids,
         )
-        native_sufficient_rule_index = index_native_sufficient_rule_specs(
+        native_sufficient_rule_index = native_preflight_rule_index or index_native_sufficient_rule_specs(
             native_sufficient_rule_specs,
         )
 
@@ -13409,6 +13482,7 @@ def materialize_positive_sufficient_class_inferences(
             emit_equality_edges=False,
             canonicalize_identity_components=True,
             extra_schema_class_terms=tuple(build_cache.schema_class_terms),
+            include_literals=include_literals,
         )
         if preprocessing_plan.materialize_target_roles.enabled and target_terms:
             seeded_dataset = materialize_native_runtime_target_roles(seeded_dataset, target_terms)
@@ -13715,27 +13789,74 @@ def materialize_positive_sufficient_class_inferences(
 
             from .dag_reasoner import DAGReasoner
 
-            with profiler.scoped("reasoner_setup", "reasoner setup", category="host_runtime", device=device):
+            with profiler.scoped("reasoner_setup", "reasoner setup", category="host_runtime", device=device) as reasoner_node:
+                # Make cold CUDA-context creation explicit.  Without this,
+                # the first-run driver initialization is misleadingly charged
+                # to KGraph preparation / DAGReasoner construction.
+                cuda_init_elapsed_ms = 0.0
+                if device.startswith("cuda") and torch.cuda.is_available() and not torch.cuda.is_initialized():
+                    cuda_init_t0 = perf_counter()
+                    torch.cuda.init()
+                    cuda_init_elapsed_ms = (perf_counter() - cuda_init_t0) * 1000.0
+                    timings.cuda_device_init_elapsed_ms += cuda_init_elapsed_ms
+                    iteration_timing.cuda_device_init_elapsed_ms += cuda_init_elapsed_ms
+                    reasoner_node.add_child(
+                        ProfileNode(
+                            name="cuda_device_init",
+                            label="CUDA device initialization (cold)",
+                            elapsed_ms_inclusive=cuda_init_elapsed_ms,
+                            meta={"category": "device_runtime", "device": device},
+                        )
+                    )
                 reasoner_t0 = perf_counter()
-                if use_native_gpu_el_loop:
+                kgraph_device_prepare_elapsed_ms = 0.0
+                # Native positive updates that change only type columns retain
+                # the exact same CSR lists. Reuse the prepared device graph in
+                # that case even when the profile also performed an initial
+                # hierarchy/sameAs preprocessing pass. A later equality pass
+                # can replace structural arrays; it correctly creates a new
+                # reasoner below.
+                reuse_prepared_structure = (
+                    native_fast_reasoner is not None
+                    and (use_native_gpu_el_loop or use_native_positive_updates)
+                    and native_fast_reasoner.graph.num_nodes == dataset.kg.num_nodes
+                    and native_fast_reasoner.graph.offsets_p is dataset.kg.offsets_p
+                    and native_fast_reasoner.graph.neighbors_p is dataset.kg.neighbors_p
+                )
+                if reuse_prepared_structure:
+                    reasoner = native_fast_reasoner
+                    reasoner.update_node_types(dataset.kg.node_types)
+                    reasoner.rebind_graph_without_node_type_refresh(dataset.kg)
+                    reasoner.clear_concepts()
+                elif use_native_gpu_el_loop:
                     if native_fast_sim_class is None:
                         native_fast_sim_class = _build_subclass_similarity_matrix_for_dataset(dataset)
-                    if native_fast_reasoner is None:
-                        reasoner = DAGReasoner(dataset.kg, device=device, sim_class=native_fast_sim_class)
-                        native_fast_reasoner = reasoner
-                    else:
-                        reasoner = native_fast_reasoner
-                        if dataset_already_on_reasoner:
-                            reasoner.rebind_graph_without_node_type_refresh(dataset.kg)
-                        else:
-                            reasoner.update_node_types(dataset.kg.node_types)
-                            reasoner.rebind_graph_without_node_type_refresh(dataset.kg)
-                        reasoner.clear_concepts()
+                    reasoner = DAGReasoner(dataset.kg, device=device, sim_class=native_fast_sim_class)
+                    native_fast_reasoner = reasoner
+                    kgraph_device_prepare_elapsed_ms = reasoner.kgraph_device_prepare_elapsed_ms
                 else:
                     sim_class = None
                     if not loop_materialize_hierarchy:
                         sim_class = _build_subclass_similarity_matrix_for_dataset(dataset)
                     reasoner = DAGReasoner(dataset.kg, device=device, sim_class=sim_class)
+                    if fastkg_native_loop_candidate:
+                        native_fast_reasoner = reasoner
+                    kgraph_device_prepare_elapsed_ms = reasoner.kgraph_device_prepare_elapsed_ms
+                if kgraph_device_prepare_elapsed_ms:
+                    timings.kgraph_device_prepare_elapsed_ms += kgraph_device_prepare_elapsed_ms
+                    iteration_timing.kgraph_device_prepare_elapsed_ms += kgraph_device_prepare_elapsed_ms
+                    reasoner_node.add_child(
+                        ProfileNode(
+                            name="kgraph_device_prepare",
+                            label=(
+                                "KGraph device preparation (cold)"
+                                if iterations == 1
+                                else "KGraph device preparation"
+                            ),
+                            elapsed_ms_inclusive=kgraph_device_prepare_elapsed_ms,
+                            meta={"category": "device_runtime", "device": device},
+                        )
+                    )
                 reasoner_elapsed_ms = (perf_counter() - reasoner_t0) * 1000.0
                 timings.reasoner_setup_elapsed_ms += reasoner_elapsed_ms
                 iteration_timing.reasoner_setup_elapsed_ms += reasoner_elapsed_ms

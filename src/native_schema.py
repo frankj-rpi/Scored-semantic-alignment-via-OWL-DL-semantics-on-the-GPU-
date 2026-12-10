@@ -1551,6 +1551,13 @@ def compile_native_sufficient_rule_specs(
         prop_id_value = mapping.prop_to_idx.get(mapping.node_terms[int(src)])
         if prop_id_value is None or int(prop) not in {domain_id, range_id}:
             continue
+        # A datatype range constrains literal values, not membership in an
+        # OWL class.  Keep its structural row in NativeSchemaMaps for
+        # datatype-aware GPU-DL consumers, but do not turn it into an
+        # unsupported *positive sufficient-rule* marker: GPU-EL's Boolean
+        # score plane has no class consequence to materialize from it.
+        if int(prop) == range_id and isinstance(mapping.node_terms[int(dst)], URIRef) and mapping.node_terms[int(dst)] in mapping.datatype_to_idx:
+            continue
         consequents = horn_consequents(int(dst))
         if consequents is None:
             skipped.add(int(dst))
