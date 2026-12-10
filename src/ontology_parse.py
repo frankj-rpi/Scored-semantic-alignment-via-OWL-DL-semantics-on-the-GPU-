@@ -8890,8 +8890,15 @@ def materialize_native_signed_boolean_expression_inferences(
     dataset: ReasoningDataset,
     target_classes: Optional[Sequence[str | URIRef]] = None,
     threshold: float = 0.999,
+    device: str = "cpu",
+    explicit_negative_pairs: Optional[set[tuple[int, int]]] = None,
 ) -> NegativeMaterializationResult:
-    """Run fastkg's ID-native signed Boolean program over a local two-plane IR."""
+    """Run fastkg's ID-native signed Boolean program over local device planes.
+
+    Rule discovery and final RDF reporting stay on the host.  The monotone
+    ``P(E)``/``N(E)`` matrices and every Boolean fixpoint operation execute on
+    the requested device, with one final CPU transfer for KGraph/reporting.
+    """
     if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
         raise ValueError("native signed materialization requires a fastkg schema store")
     from .native_schema import compile_native_signed_boolean_expression_rules
@@ -8901,8 +8908,6 @@ def materialize_native_signed_boolean_expression_inferences(
     rule_set = compile_native_signed_boolean_expression_rules(
         store, schema_file_ids=dataset.native_schema_file_ids
     )
-    if not rule_set.rules:
-        return NegativeMaterializationResult(dataset, [], [], [])
     mapping = dataset.mapping
     target_terms = (
         tuple(URIRef(item) if isinstance(item, str) else item for item in target_classes)
@@ -8948,16 +8953,31 @@ def materialize_native_signed_boolean_expression_inferences(
         if (head[0][0], head[0][1], head[1]) in active
         and all((atom[0], atom[1], polarity) in active for atom, polarity in body)
     ]
-    pos = torch.zeros((dataset.kg.num_nodes, len(active_atoms)), dtype=torch.bool)
+    execution_device = torch.device(device)
+    pos = torch.zeros(
+        (dataset.kg.num_nodes, len(active_atoms)), dtype=torch.bool, device=execution_device
+    )
     neg = torch.zeros_like(pos)
     for (kind, class_id), column in columns.items():
         if kind == "named":
-            pos[:, column] = dataset.kg.node_types[:, class_id].detach().cpu() >= threshold
+            pos[:, column] = dataset.kg.node_types[:, class_id].to(execution_device) >= threshold
+    negative_rows: list[int] = []
+    negative_columns: list[int] = []
+    for node_id, class_id in explicit_negative_pairs or ():
+        column = columns.get(("named", class_id))
+        if 0 <= node_id < dataset.kg.num_nodes and column is not None:
+            negative_rows.append(node_id)
+            negative_columns.append(column)
+    if negative_rows:
+        neg[
+            torch.tensor(negative_rows, dtype=torch.long, device=execution_device),
+            torch.tensor(negative_columns, dtype=torch.long, device=execution_device),
+        ] = True
     changed = True
     while changed:
         changed = False
         for body, head in rules:
-            mask = torch.ones(dataset.kg.num_nodes, dtype=torch.bool)
+            mask = torch.ones(dataset.kg.num_nodes, dtype=torch.bool, device=execution_device)
             for atom, polarity in body:
                 mask &= (pos if polarity else neg)[:, columns[atom]]
             target = pos if head[1] else neg
@@ -8965,6 +8985,9 @@ def materialize_native_signed_boolean_expression_inferences(
             if torch.any(mask & ~target[:, column]).item():
                 target[:, column] |= mask
                 changed = True
+    # Reporting uses RDF terms and KGraph's host-resident type matrix.  Delay
+    # the only device-to-host copy until the complete fixed point is known.
+    pos_cpu, neg_cpu = pos.detach().cpu(), neg.detach().cpu()
     additions: list[tuple[int, int]] = []
     inferred: list[tuple[Identifier, URIRef]] = []
     blocked: list[BlockedClassAssertion] = []
@@ -8976,12 +8999,12 @@ def materialize_native_signed_boolean_expression_inferences(
             continue
         column = columns[atom]
         original = dataset.kg.node_types[:, class_id].detach().cpu() >= threshold
-        positive_nodes = set(torch.nonzero(pos[:, column], as_tuple=False).flatten().tolist())
+        positive_nodes = set(torch.nonzero(pos_cpu[:, column], as_tuple=False).flatten().tolist())
         for node in positive_nodes:
             if not bool(original[node]):
                 additions.append((node, class_id))
                 inferred.append((mapping.node_terms[node], mapping.class_terms[class_id]))
-        for node in torch.nonzero(neg[:, column], as_tuple=False).flatten().tolist():
+        for node in torch.nonzero(neg_cpu[:, column], as_tuple=False).flatten().tolist():
             item = BlockedClassAssertion(mapping.node_terms[node], mapping.class_terms[class_id], blocker)
             blocked.append(item)
             if node in positive_nodes:
@@ -14946,31 +14969,18 @@ def materialize_native_runtime_negative_class_inferences(
     *,
     target_classes: Optional[Sequence[str | URIRef]] = None,
     threshold: float = 0.999,
+    device: str = "cpu",
 ) -> NegativeMaterializationResult:
-    """Run the established negative closure over native schema/data views."""
+    """Run one signed native negative closure over native schema/data views."""
     if dataset.native_schema_store is None or dataset.native_schema_file_ids is None:
         raise ValueError("native negative materialization requires a graph-free fastkg dataset")
-    from .native_schema import get_native_schema_maps
-
     store = dataset.native_schema_store
     store_mapping = store.abox.mapping
-    schema_maps = get_native_schema_maps(store, schema_file_ids=dataset.native_schema_file_ids)
     schema_ids = np.asarray(dataset.native_schema_file_ids, dtype=np.int32)
     mapping = dataset.mapping
-    # ``schema_maps`` uses the parser-global vocabulary.  Iterative graph
-    # compatibility passes may compact the current KGraph vocabulary, so map
-    # only its named rule endpoints once at this boundary.
-    def current_class_id(store_class_id):
-        return mapping.class_to_idx.get(store_mapping.class_terms[store_class_id])
-
-    def pair_ids(pairs):
-        return [
-            (left_id, right_id)
-            for left, right in pairs
-            if (left_id := current_class_id(left)) is not None
-            and (right_id := current_class_id(right)) is not None
-        ]
-
+    # Negative assertion records are ABox facts, not schema rules.  Seed them
+    # directly into N(namedClass) and let the one signed program propagate all
+    # named and anonymous Boolean consequences from there.
     negative_type_mask = ~np.isin(store.negative_type_file_ids, schema_ids)
     explicit_ids = {
         (node_id, class_idx)
@@ -14979,62 +14989,15 @@ def materialize_native_runtime_negative_class_inferences(
             store.negative_type_class_ids[negative_type_mask],
         )
         if (node_id := mapping.node_to_idx.get(store_mapping.node_terms[int(source_id)])) is not None
-        and (class_idx := current_class_id(int(store_class_id))) is not None
+        and (class_idx := mapping.class_to_idx.get(store_mapping.class_terms[int(store_class_id)])) is not None
     }
-    def multi_ids(specs):
-        converted = []
-        for members, consequent in specs:
-            consequent_id = current_class_id(consequent)
-            member_ids = tuple(current_class_id(member) for member in members)
-            if consequent_id is not None and member_ids and all(member is not None for member in member_ids):
-                converted.append((member_ids, consequent_id))
-        return converted
-
-    target_ids = None if target_classes is None else {
-        class_idx for target in target_classes
-        if (class_idx := mapping.class_to_idx.get(URIRef(target) if isinstance(target, str) else target)) is not None
-    }
-    named_result = _materialize_native_negative_id_kernel(
-        dataset,
-        explicit_negative_pairs=explicit_ids,
-        disjoint_pairs=pair_ids(schema_maps.negative_disjoint_pairs),
-        complement_pairs=pair_ids(schema_maps.negative_complement_pairs),
-        positive_rules=pair_ids(schema_maps.negative_atomic_rules),
-        positive_intersections=multi_ids(schema_maps.negative_intersection_rules),
-        negative_bridges=pair_ids(schema_maps.negative_union_bridges),
-        negative_reverse_bridges=multi_ids(schema_maps.negative_union_reverse_bridges),
-        signed_union_resolution_rules=[
-            (source_id, excluded_ids, consequent_id)
-            for source, excluded, consequent in schema_maps.signed_union_resolution_rules
-            if (source_id := current_class_id(source)) is not None
-            and (consequent_id := current_class_id(consequent)) is not None
-            and (excluded_ids := tuple(current_class_id(item) for item in excluded))
-            and all(item is not None for item in excluded_ids)
-        ],
-        signed_positive_to_negative_rules=pair_ids(schema_maps.signed_positive_to_negative_rules),
-        signed_negative_to_positive_rules=pair_ids(schema_maps.signed_negative_to_positive_rules),
-        target_class_ids=target_ids,
-        threshold=threshold,
-    )
-    # The native ID kernel above owns the established named fragment.  The
-    # signed compiler now consumes fastkg COO/list IDs directly; neither an
-    # RDFLib graph nor the term-level NativeSchemaReader is involved here.
-    signed_result = materialize_native_signed_boolean_expression_inferences(
-        dataset=named_result.dataset,
+    return materialize_native_signed_boolean_expression_inferences(
+        dataset=dataset,
         target_classes=target_classes,
         threshold=threshold,
+        device=device,
+        explicit_negative_pairs=explicit_ids,
     )
-    inferred = sorted(
-        dict.fromkeys(named_result.inferred_positive_assertions + signed_result.inferred_positive_assertions),
-        key=lambda item: (str(item[1]), str(item[0])),
-    )
-    def unique(items):
-        return list({(item.node_term, item.target_class, item.blocker_class): item for item in items}.values())
-    blocked = unique(named_result.blocked_assertions + signed_result.blocked_assertions)
-    conflicts = unique(named_result.conflicting_positive_assertions + signed_result.conflicting_positive_assertions)
-    blocked.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
-    conflicts.sort(key=lambda item: (str(item.target_class), str(item.node_term), str(item.blocker_class)))
-    return NegativeMaterializationResult(signed_result.dataset, inferred, blocked, conflicts)
 
 
 def collect_assignment_statuses(
@@ -15299,6 +15262,7 @@ def materialize_stratified_class_inferences(
                     positive_result.dataset,
                     target_classes=target_classes,
                     threshold=threshold,
+                    device=device,
                 )
             else:
                 negative_materialization_result = materialize_negative_class_inferences(

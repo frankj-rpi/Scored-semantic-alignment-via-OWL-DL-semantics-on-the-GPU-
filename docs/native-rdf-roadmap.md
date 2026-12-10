@@ -645,9 +645,14 @@ are recorded, never resolved by retracting a fact or by explosion.
    cardinality witness, or an equality participant.
 4. **Monotone two-plane execution and conflict reporting.** Run `P(E)` and
    `N(E)` as independent increasing planes; record `P(E) & N(E)` as a
-   conflict/blocker status. Move the active signed kernel onto the requested
-   evaluator device once rule parity is established, without changing these
-   semantics.
+   conflict/blocker status. **The ID-native signed-expression planes now run
+   on the requested evaluator device** and transfer results back to CPU only
+   after their fixed point for KGraph/reporting updates. CPU/CUDA parity has
+   passed on the signed fixtures. Explicit negative type assertions now seed
+   this same native signed program, so production fastkg GPU-DL no longer
+   chains a separate named negative-ID closure before anonymous-expression
+   reasoning. The retired helper remains only as unused compatibility code
+   pending its removal after the wider native-runtime smoke matrix.
 5. **Only then evaluate restricted existential/universal duality.** In
    particular, `not exists r.E` entails a universal negative condition, not a
    local child negation. Add it only with explicit edge-completeness and
