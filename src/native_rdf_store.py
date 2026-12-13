@@ -272,7 +272,10 @@ class NativeRDFStore:
     negative_type_class_ids: np.ndarray
     negative_type_file_ids: np.ndarray
     payload_version: str = "legacy"
-    schema_maps_cache: dict[tuple[int, ...] | None, object] = field(
+    schema_maps_cache: dict[object, object] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    role_schema_maps_cache: dict[tuple[int, ...] | None, object] = field(
         default_factory=dict, compare=False, repr=False
     )
 

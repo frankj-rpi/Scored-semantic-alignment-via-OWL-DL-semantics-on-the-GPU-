@@ -1992,6 +1992,137 @@ def build_reasoning_build_cache(schema_graph: Graph) -> ReasoningBuildCache:
     )
 
 
+def build_native_reasoning_build_cache(
+    store,
+    *,
+    schema_file_ids: Sequence[int],
+    schema_maps,
+) -> ReasoningBuildCache:
+    """Build the compatibility-shaped cache from native schema IDs.
+
+    This deliberately exposes only the fields that the native positive path
+    can consume.  The reader cache remains the fallback for unsupported
+    schemas, where its richer expression/property metadata is still needed.
+    """
+    mapping = store.abox.mapping
+    class_term = lambda idx: mapping.class_terms[int(idx)]
+    prop_term = lambda idx: mapping.prop_terms[int(idx)]
+    # The parsed class vocabulary contains asserted ``rdf:type`` objects, but
+    # a reader-fallback DAG may also reference a named class that occurs only
+    # in schema syntax (for example ``rdfs:Literal`` as a range).  Collect
+    # just those structural references; importing every node URI would turn
+    # ordinary ABox individuals into empty score columns.
+    schema_class_values = set(mapping.class_terms)
+    # ``rdfs:Literal`` can be implicit in an RDF parser's literal metadata
+    # rather than present as a concrete fastkg node, yet the reference rule
+    # compiler may emit it for a datatype range.
+    schema_class_values.add(RDFS.Literal)
+    class_expression_predicates = {
+        mapping.prop_to_idx.get(RDFS.subClassOf),
+        mapping.prop_to_idx.get(OWL.equivalentClass),
+        mapping.prop_to_idx.get(RDFS.domain),
+        mapping.prop_to_idx.get(RDFS.range),
+    }
+    for src, prop, dst in store.native_schema_view().edge_rows(schema_file_ids):
+        if int(prop) not in class_expression_predicates:
+            continue
+        for node_id in (src, dst):
+            term = mapping.node_terms[int(node_id)]
+            if isinstance(term, URIRef):
+                schema_class_values.add(term)
+    schema_classes = frozenset(schema_class_values)
+    schema_properties = frozenset(mapping.prop_terms)
+    class_supers = {
+        class_term(child): {class_term(parent) for parent in parents}
+        for child, parents in schema_maps.class_supers.items()
+    }
+    property_supers = {
+        prop_term(child): {prop_term(parent) for parent in parents}
+        for child, parents in schema_maps.property_supers.items()
+    }
+    return ReasoningBuildCache(
+        subproperty_supers=property_supers,
+        property_axioms={},
+        atomic_domain_consequents={
+            prop_term(prop): tuple(class_term(cls) for cls in classes)
+            for prop, classes in schema_maps.atomic_domains.items()
+        },
+        atomic_range_consequents={
+            prop_term(prop): tuple(class_term(cls) for cls in classes)
+            for prop, classes in schema_maps.atomic_ranges.items()
+        },
+        atomic_domain_range_predicates=tuple(
+            sorted(
+                {prop_term(prop) for prop in schema_maps.atomic_domains | schema_maps.atomic_ranges},
+                key=str,
+            )
+        ),
+        horn_domain_consequents={},
+        horn_range_consequents={},
+        horn_domain_range_predicates=(),
+        horn_safe_named_axiom_consequents=class_supers,
+        preprocessing_class_supers=class_supers,
+        singleton_nominals={class_term(cls): mapping.node_terms[node] for cls, node in schema_maps.singleton_nominals.items()},
+        has_key_axioms={
+            class_term(cls): tuple(prop_term(prop) for prop in props)
+            for cls, props in schema_maps.has_key_axioms.items()
+        },
+        reflexive_props=tuple(prop_term(prop) for prop in schema_maps.reflexive_properties),
+        all_different_pairs=tuple(
+            (mapping.node_terms[left], mapping.node_terms[right])
+            for left, right in schema_maps.all_different_pairs
+        ),
+        schema_property_terms=schema_properties,
+        schema_class_terms=schema_classes,
+        schema_datatype_terms=frozenset(mapping.datatype_terms),
+        transitive_prop_families={},
+        schema_individual_terms=frozenset(),
+        schema_individual_triples_by_subject={},
+        schema_native_abox=store.abox,
+    )
+
+
+def build_native_ontology_compile_context(store, *, schema_maps) -> OntologyCompileContext:
+    """Create the minimal native-backed compile context for positive DAGs."""
+    mapping = store.abox.mapping
+    class_term = lambda idx: mapping.class_terms[int(idx)]
+    prop_term = lambda idx: mapping.prop_terms[int(idx)]
+    named_classes = [term for term in mapping.class_terms if isinstance(term, URIRef)]
+    dependency_analysis = NamedClassDependencyAnalysis(
+        named_classes=named_classes,
+        equivalence_members={},
+        canonical_map={term: term for term in named_classes},
+        direct_dependencies={},
+        cycle_components=[],
+        cycle_component_by_class={},
+        reaches_cycle_by_class={},
+    )
+    return OntologyCompileContext(
+        dependency_analysis=dependency_analysis,
+        direct_subs={},
+        transitive_subproperty_closure={
+            prop_term(child): tuple(prop_term(parent) for parent in parents)
+            for child, parents in schema_maps.property_supers.items()
+        },
+        inverse_props={
+            prop_term(prop): {prop_term(inverse) for inverse in inverses}
+            for prop, inverses in schema_maps.inverses.items()
+        },
+        chains_by_conclusion={
+            prop_term(prop): [tuple(prop_term(member) for member in chain) for chain in chains]
+            for prop, chains in schema_maps.property_chains.items()
+        },
+        transitive_props={prop_term(prop) for prop in schema_maps.transitive_properties},
+        functional_props=set(),
+        sameas_equivalence_map={},
+        property_axioms={},
+        subclass_supers={
+            class_term(child): {class_term(parent) for parent in parents}
+            for child, parents in schema_maps.class_supers.items()
+        },
+    )
+
+
 def _normalize_policy(explicit_flag: Optional[bool], policy: str, *, default: str) -> str:
     if explicit_flag is True:
         return "on"
@@ -2727,6 +2858,8 @@ def _load_fastkg_native_runtime_dataset(
     emit_equality_edges: bool = True,
     canonicalize_identity_components: bool = False,
     extra_schema_class_terms: Sequence[Identifier] = (),
+    native_sufficient_helper_terms: Optional[Sequence[Identifier]] = None,
+    native_schema_maps: Optional[object] = None,
     include_literals: bool = True,
 ) -> ReasoningDataset:
     """Lower the bounded fastkg-only baseline without materializing Graphs.
@@ -2756,13 +2889,14 @@ def _load_fastkg_native_runtime_dataset(
     # rebuild its vocabulary merely to route a symbolic class-membership fact.
     # ``extra_schema_class_terms`` remains an optional caller cache; union it
     # with the authoritative ID-native extraction for correctness.
-    from .native_schema import compile_native_sufficient_rule_specs
-    native_sufficient_helpers = compile_native_sufficient_rule_specs(
-        store,
-        schema_file_ids=schema_file_ids,
-    ).synthetic_helper_terms
+    if native_sufficient_helper_terms is None:
+        from .native_schema import compile_native_sufficient_rule_specs
+        native_sufficient_helper_terms = compile_native_sufficient_rule_specs(
+            store,
+            schema_file_ids=schema_file_ids,
+        ).synthetic_helper_terms
     extra_schema_class_terms = tuple(sorted(
-        set(extra_schema_class_terms) | set(native_sufficient_helpers),
+        set(extra_schema_class_terms) | set(native_sufficient_helper_terms),
         key=_term_sort_key,
     ))
     if materialize_singleton_nominals is None:
@@ -2789,7 +2923,7 @@ def _load_fastkg_native_runtime_dataset(
             schema_class_terms=extra_schema_class_terms,
             schema_datatype_terms=(),
         )
-    schema_maps = None
+    schema_maps = native_schema_maps
     if materialize_atomic_domain_range and materialize_horn_safe_domain_range:
         raise ValueError("Choose either atomic or Horn-safe domain/range materialization in graph-free mode.")
     if (
@@ -2803,12 +2937,14 @@ def _load_fastkg_native_runtime_dataset(
         # The schema reader and the ABox share fastkg's global IDs.  Keep the
         # graph-free mutations wholly numeric: no RDF term map or
         # compatibility Graph is needed to apply either pass.
-        from .native_schema import build_native_schema_maps
+        if schema_maps is None:
+            from .native_schema import get_native_schema_maps
 
-        schema_maps = build_native_schema_maps(
-            store,
-            schema_file_ids=schema_file_ids,
-        )
+            schema_maps = get_native_schema_maps(
+                store,
+                schema_file_ids=schema_file_ids,
+                include_negative=False,
+            )
     if materialize_hierarchy:
         t0 = perf_counter()
         native_abox = _materialize_native_abox_hierarchy_ids(
@@ -13106,7 +13242,7 @@ def materialize_positive_sufficient_class_inferences(
         from .native_schema import (
             compile_native_sufficient_rule_specs,
             compute_native_sufficient_rule_dependency_closure,
-            get_native_schema_maps,
+            get_native_role_schema_maps,
             index_native_sufficient_rule_specs,
         )
         preflight_node = positive_root.add_child(ProfileNode(
@@ -13121,7 +13257,7 @@ def materialize_positive_sufficient_class_inferences(
         specs_elapsed = (perf_counter() - preflight_t0) * 1000.0
         preflight_node.add_child(ProfileNode("native_rule_specs", "native rule-spec compilation", specs_elapsed, meta={"category": "tbox_cacheable"}))
         preflight_t0 = perf_counter()
-        native_preflight_maps = get_native_schema_maps(
+        native_preflight_maps = get_native_role_schema_maps(
             native_preflight_store, schema_file_ids=native_preflight_file_ids,
         )
         maps_elapsed = (perf_counter() - preflight_t0) * 1000.0
@@ -13175,20 +13311,6 @@ def materialize_positive_sufficient_class_inferences(
                 )
             )
         t0 = perf_counter()
-        build_cache = build_reasoning_build_cache(schema_graph)
-        timings.schema_cache_elapsed_ms = (perf_counter() - t0) * 1000.0
-        t0 = perf_counter()
-        sufficient_compile_context = build_ontology_compile_context(schema_graph)
-        timings.schema_cache_elapsed_ms += (perf_counter() - t0) * 1000.0
-        schema_setup_node.add_child(
-            ProfileNode(
-                name="schema_cache",
-                label="schema cache / compile context",
-                elapsed_ms_inclusive=timings.schema_cache_elapsed_ms,
-                meta={"category": "tbox_cacheable"},
-            )
-        )
-        t0 = perf_counter()
         initial_ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
         timings.initial_ontology_merge_elapsed_ms = (perf_counter() - t0) * 1000.0
         if timings.initial_ontology_merge_elapsed_ms:
@@ -13200,6 +13322,9 @@ def materialize_positive_sufficient_class_inferences(
                     meta={"category": "abox_once"},
                 )
             )
+        # Planning is a small read-only classification pass.  Do it before
+        # choosing the cache implementation so native-complete schemas can
+        # build only the schema facts required by their selected passes.
         t0 = perf_counter()
         preprocessing_plan = plan_reasoning_preprocessing(
             initial_ontology_graph,
@@ -13221,6 +13346,57 @@ def materialize_positive_sufficient_class_inferences(
                     meta={"category": "abox_once"},
                 )
             )
+        t0 = perf_counter()
+        if native_schema_complete:
+            from .native_schema import get_native_schema_maps
+
+            native_runtime_schema_maps = get_native_schema_maps(
+                native_preflight_store,
+                schema_file_ids=native_preflight_file_ids,
+                include_negative=False,
+            )
+            build_cache = build_native_reasoning_build_cache(
+                native_preflight_store,
+                schema_file_ids=native_preflight_file_ids,
+                schema_maps=native_runtime_schema_maps,
+            )
+            sufficient_compile_context = build_native_ontology_compile_context(
+                native_preflight_store,
+                schema_maps=native_runtime_schema_maps,
+            )
+            cache_label = "native schema cache / compile context"
+        else:
+            build_cache = build_reasoning_build_cache(schema_graph)
+            sufficient_compile_context = build_ontology_compile_context(schema_graph)
+            cache_label = "schema cache / compile context"
+        timings.schema_cache_elapsed_ms = (perf_counter() - t0) * 1000.0
+        schema_setup_node.add_child(
+            ProfileNode(
+                name="schema_cache",
+                label=cache_label,
+                elapsed_ms_inclusive=timings.schema_cache_elapsed_ms,
+                meta={"category": "tbox_cacheable"},
+            )
+        )
+    # A partially supported GPU-DL schema can still lower many target DAGs
+    # natively.  Keep the reader cache/context out of the hot setup path and
+    # create it only if a particular target or compatibility dataset refresh
+    # actually needs the reference compiler.
+    reader_build_cache: Optional[ReasoningBuildCache] = None
+    reader_compile_context: Optional[OntologyCompileContext] = None
+    if not native_schema_complete:
+        # The setup path already constructed the reference artifacts for this
+        # schema; preserve that work for reader DAG fallbacks.
+        reader_build_cache = build_cache
+        reader_compile_context = sufficient_compile_context
+
+    def _reader_fallback_artifacts() -> tuple[ReasoningBuildCache, OntologyCompileContext]:
+        nonlocal reader_build_cache, reader_compile_context
+        if reader_build_cache is None:
+            reader_build_cache = build_reasoning_build_cache(schema_graph)
+        if reader_compile_context is None:
+            reader_compile_context = build_ontology_compile_context(schema_graph)
+        return reader_build_cache, reader_compile_context
     active_has_key_axioms = (
         build_cache.has_key_axioms
         if preprocessing_plan.materialize_haskey_equality.enabled
@@ -13329,7 +13505,7 @@ def materialize_positive_sufficient_class_inferences(
         from .native_schema import (
             compile_native_sufficient_rule_specs,
             compute_native_sufficient_rule_dependency_closure,
-            get_native_schema_maps,
+            get_native_role_schema_maps,
             index_native_sufficient_rule_specs,
         )
 
@@ -13339,7 +13515,7 @@ def materialize_positive_sufficient_class_inferences(
             native_sufficient_store,
             schema_file_ids=native_sufficient_schema_file_ids,
         )
-        native_sufficient_schema_maps = native_preflight_maps or get_native_schema_maps(
+        native_sufficient_schema_maps = native_preflight_maps or get_native_role_schema_maps(
             native_sufficient_store,
             schema_file_ids=native_sufficient_schema_file_ids,
         )
@@ -13394,6 +13570,12 @@ def materialize_positive_sufficient_class_inferences(
             if marker.consequent_class_id is not None
         }
         native_shared_closure_active = (
+            # A partial native rule set may omit a reader-supported rule whose
+            # consequent is not itself marked unsupported.  Until closure
+            # coverage is tracked per reader target, it must not replace the
+            # reader target set for a schema with any unsupported shape.
+            native_schema_complete
+            and
             all(term is not None for term in native_closure_terms)
             and not (set(native_dependency_closure.inferable_class_ids) & unsupported_consequents)
         )
@@ -13520,6 +13702,25 @@ def materialize_positive_sufficient_class_inferences(
             emit_equality_edges=False,
             canonicalize_identity_components=True,
             extra_schema_class_terms=tuple(build_cache.schema_class_terms),
+            # Reuse the parser-global artifacts compiled during preflight.
+            # Recompiling these here used to duplicate the native schema walk
+            # immediately before the first KGraph was constructed.
+            native_sufficient_helper_terms=native_sufficient_rule_specs.synthetic_helper_terms,
+            # Lightweight RBox maps suffice for DAG lowering, but native
+            # preprocessing passes need the full map.  Let the runtime build
+            # that richer cache only when one was actually requested.
+            native_schema_maps=(
+                None
+                if (
+                    loop_materialize_hierarchy
+                    or preprocessing_plan.materialize_reflexive_properties.enabled
+                    or loop_materialize_sameas
+                    or loop_materialize_haskey_equality
+                    or loop_materialize_atomic_domain_range
+                    or loop_materialize_horn_safe_domain_range
+                )
+                else native_sufficient_schema_maps
+            ),
             include_literals=include_literals,
         )
         if preprocessing_plan.materialize_target_roles.enabled and target_terms:
@@ -13763,6 +13964,7 @@ def materialize_positive_sufficient_class_inferences(
             elif use_incremental_rebuild:
                 dataset_already_on_reasoner = False
                 with profiler.scoped("dataset_refresh", "dataset_refresh", category="host_runtime") as dataset_node:
+                    fallback_build_cache, _ = _reader_fallback_artifacts()
                     dataset = _build_reasoning_dataset_from_preprocessed_graph(
                         schema_graph=schema_graph,
                         effective_data_graph=current_data_graph,
@@ -13770,7 +13972,7 @@ def materialize_positive_sufficient_class_inferences(
                         include_type_edges=include_type_edges,
                         include_negative_helpers=False,
                         preprocessing_plan=loop_preprocessing_plan,
-                        build_cache=build_cache,
+                        build_cache=fallback_build_cache,
                         rerun_sameas=False,
                         previous_dataset=previous_incremental_dataset,
                         new_type_assertions=pending_type_assertions,
@@ -13788,6 +13990,7 @@ def materialize_positive_sufficient_class_inferences(
             else:
                 dataset_already_on_reasoner = False
                 with profiler.scoped("dataset_refresh", "dataset_refresh", category="host_runtime") as dataset_node:
+                    fallback_build_cache, _ = _reader_fallback_artifacts()
                     dataset = build_reasoning_dataset_from_graphs(
                         schema_graph=schema_graph,
                         data_graph=current_data_graph,
@@ -13804,7 +14007,7 @@ def materialize_positive_sufficient_class_inferences(
                         native_sameas_canonicalization=native_sameas_canonicalization,
                         target_classes=target_terms,
                         dependency_closure=closure,
-                        build_cache=build_cache,
+                        build_cache=fallback_build_cache,
                         unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
                     )
                     if (
@@ -13816,7 +14019,7 @@ def materialize_positive_sufficient_class_inferences(
                         t0 = perf_counter()
                         sameas_state = _build_sameas_incremental_state(
                             dataset.data_graph,
-                            singleton_nominals=build_cache.singleton_nominals,
+                            singleton_nominals=fallback_build_cache.singleton_nominals,
                             has_key_axioms=active_has_key_axioms,
                         )
                         timings.sameas_state_init_elapsed_ms += (perf_counter() - t0) * 1000.0
@@ -13938,13 +14141,14 @@ def materialize_positive_sufficient_class_inferences(
                                 # concrete mapping lacks a synthetic helper.
                                 use_native_direct_dag = False
                         if not use_native_direct_dag:
+                            _fallback_cache, fallback_compile_context = _reader_fallback_artifacts()
                             dag = compile_sufficient_condition_dag(
                                 schema_graph,
                                 dataset.mapping,
                                 class_term,
                                 rule_set=base_rule_set,
                                 antecedents_by_consequent=antecedents_by_consequent,
-                                compile_context=sufficient_compile_context,
+                                compile_context=fallback_compile_context,
                                 allow_extended_cardinality=allow_extended_cardinality,
                             )
                         compiled_dags[class_term] = dag

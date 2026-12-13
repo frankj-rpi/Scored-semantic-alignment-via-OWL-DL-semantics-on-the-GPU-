@@ -411,6 +411,23 @@ class NativeSchemaMaps:
     negative_blocker_specs: dict[int, NativeNegativeBlockerSpec]
 
 
+@dataclass(frozen=True)
+class NativeRoleSchemaMaps:
+    """The RBox subset required by positive sufficient-rule DAG lowering.
+
+    The complete :class:`NativeSchemaMaps` also compiles identity, domain,
+    negative/blocker, and signed-expression programs.  Those walks are
+    intentionally deferred until a preprocessing pass requests them: the
+    normal positive fastkg path needs only role expansion for existential
+    restrictions.
+    """
+
+    property_supers: dict[int, tuple[int, ...]]
+    inverses: dict[int, tuple[int, ...]]
+    property_chains: dict[int, tuple[tuple[int, ...], ...]]
+    transitive_properties: tuple[int, ...]
+
+
 def _native_condition_class_ids(condition: NativeSufficientConditionSpec) -> set[int]:
     """Collect atomic class references without decoding any RDF terms."""
     result = {condition.class_id} if condition.kind == "atomic_class" and condition.class_id is not None else set()
@@ -494,10 +511,117 @@ def _transitive_supers(direct: dict[int, set[int]]) -> dict[int, tuple[int, ...]
     return result
 
 
+def build_native_role_schema_maps(
+    store: NativeRDFStore,
+    *,
+    schema_file_ids: Iterable[int] | None = None,
+) -> NativeRoleSchemaMaps:
+    """Compile only the role facts required by positive native DAGs."""
+    mapping = store.abox.mapping
+    view = store.native_schema_view()
+    edges = view.edge_rows(schema_file_ids)
+    types = view.type_rows(schema_file_ids)
+
+    def prop_id(term) -> int | None:
+        return mapping.prop_to_idx.get(term)
+
+    def property_id_for_node(node_id: int) -> int | None:
+        return mapping.prop_to_idx.get(mapping.node_terms[int(node_id)])
+
+    first_id, rest_id = prop_id(RDF.first), prop_id(RDF.rest)
+    list_first: dict[int, int] = {}
+    list_rest: dict[int, int] = {}
+    for src, prop, dst in edges:
+        if int(prop) == first_id:
+            list_first[int(src)] = int(dst)
+        elif int(prop) == rest_id:
+            list_rest[int(src)] = int(dst)
+    nil_id = mapping.node_to_idx.get(RDF.nil)
+
+    def rdf_list(head: int) -> tuple[int, ...]:
+        values: list[int] = []
+        seen: set[int] = set()
+        while head != nil_id and head not in seen:
+            seen.add(head)
+            member = list_first.get(head)
+            successor = list_rest.get(head)
+            if member is None or successor is None:
+                return ()
+            values.append(member)
+            head = successor
+        return tuple(values) if head == nil_id else ()
+
+    subproperty_id = prop_id(RDFS.subPropertyOf)
+    direct_properties: dict[int, set[int]] = {}
+    if subproperty_id is not None:
+        for src, prop, dst in edges:
+            if int(prop) != subproperty_id:
+                continue
+            source, target = property_id_for_node(int(src)), property_id_for_node(int(dst))
+            if source is not None and target is not None:
+                direct_properties.setdefault(source, set()).add(target)
+
+    inverse_id = prop_id(OWL.inverseOf)
+    inverses: dict[int, set[int]] = {}
+    if inverse_id is not None:
+        for src, prop, dst in edges:
+            if int(prop) != inverse_id:
+                continue
+            left, right = property_id_for_node(int(src)), property_id_for_node(int(dst))
+            if left is not None and right is not None:
+                inverses.setdefault(left, set()).add(right)
+                inverses.setdefault(right, set()).add(left)
+
+    chain_id = prop_id(OWL.propertyChainAxiom)
+    chains: dict[int, set[tuple[int, ...]]] = {}
+    if chain_id is not None:
+        for src, prop, dst in edges:
+            if int(prop) != chain_id:
+                continue
+            conclusion = property_id_for_node(int(src))
+            members = rdf_list(int(dst))
+            properties = tuple(
+                property_id_for_node(member) for member in members
+            )
+            if conclusion is not None and len(properties) >= 2 and all(value is not None for value in properties):
+                chains.setdefault(conclusion, set()).add(tuple(int(value) for value in properties))
+
+    transitive_type = mapping.class_to_idx.get(OWL.TransitiveProperty)
+    transitive = ()
+    if transitive_type is not None:
+        transitive = tuple(sorted(
+            prop
+            for node, cls in types
+            if int(cls) == transitive_type
+            and (prop := property_id_for_node(int(node))) is not None
+        ))
+    return NativeRoleSchemaMaps(
+        property_supers=_transitive_supers(direct_properties),
+        inverses={key: tuple(sorted(value)) for key, value in inverses.items()},
+        property_chains={key: tuple(sorted(value)) for key, value in chains.items()},
+        transitive_properties=transitive,
+    )
+
+
+def get_native_role_schema_maps(
+    store: NativeRDFStore,
+    *,
+    schema_file_ids: Iterable[int] | None = None,
+) -> NativeRoleSchemaMaps:
+    """Return the cached lightweight RBox view for positive DAG lowering."""
+    key = None if schema_file_ids is None else tuple(sorted(set(schema_file_ids)))
+    cached = store.role_schema_maps_cache.get(key)
+    if cached is None:
+        cached = build_native_role_schema_maps(store, schema_file_ids=key)
+        store.role_schema_maps_cache[key] = cached
+    return cached
+
+
 def build_native_schema_maps(
     store: NativeRDFStore,
     *,
     schema_file_ids: Iterable[int] | None = None,
+    include_negative: bool = True,
 ) -> NativeSchemaMaps:
     """Compile supported TBox/RBox maps from C++-indexed schema assertions.
 
@@ -670,6 +794,40 @@ def build_native_schema_maps(
         for src, prop, dst in edges:
             if int(src) in all_different_nodes and int(prop) in {members_id, distinct_members_id}:
                 all_different_pairs.update(tuple(sorted(pair)) for pair in combinations(rdf_list(int(dst)), 2))
+
+    if not include_negative:
+        # Positive preprocessing and positive DAG lowering do not consume the
+        # blocker/signed program.  Building it requires recursive expression
+        # walks for every named class, so defer that work until GPU-DL actually
+        # asks for negative reasoning.
+        return NativeSchemaMaps(
+            direct_class_supers={key: tuple(sorted(value)) for key, value in direct_classes.items()},
+            class_supers=_transitive_supers(direct_classes),
+            direct_property_supers={key: tuple(sorted(value)) for key, value in direct_properties.items()},
+            property_supers=_transitive_supers(direct_properties),
+            domain_expressions={key: tuple(sorted(value)) for key, value in domain_expr_nodes.items()},
+            range_expressions={key: tuple(sorted(value)) for key, value in range_expr_nodes.items()},
+            atomic_domains={key: tuple(sorted(value)) for key, value in atomic_domains.items()},
+            atomic_ranges={key: tuple(sorted(value)) for key, value in atomic_ranges.items()},
+            inverses={key: tuple(sorted(value)) for key, value in inverses.items()},
+            property_chains={key: tuple(sorted(set(value))) for key, value in chains.items()},
+            transitive_properties=typed_properties(OWL.TransitiveProperty),
+            reflexive_properties=typed_properties(OWL.ReflexiveProperty),
+            singleton_nominals=singleton_nominals,
+            has_key_axioms=has_key_axioms,
+            explicit_sameas_pairs=sameas_pairs,
+            all_different_pairs=tuple(sorted(all_different_pairs)),
+            negative_disjoint_pairs=(),
+            negative_complement_pairs=(),
+            negative_atomic_rules=(),
+            negative_intersection_rules=(),
+            negative_union_bridges=(),
+            negative_union_reverse_bridges=(),
+            signed_union_resolution_rules=(),
+            signed_positive_to_negative_rules=(),
+            signed_negative_to_positive_rules=(),
+            negative_blocker_specs={},
+        )
 
     # GPU-DL negative fragment.  These are intentionally compiled as the
     # same parser-global IDs as the rest of this cache so runtime closure does
@@ -933,12 +1091,18 @@ def get_native_schema_maps(
     store: NativeRDFStore,
     *,
     schema_file_ids: Iterable[int] | None = None,
+    include_negative: bool = True,
 ) -> NativeSchemaMaps:
     """Return a store-lifetime cached ID schema map for one logical view."""
-    key = None if schema_file_ids is None else tuple(sorted(set(schema_file_ids)))
+    file_key = None if schema_file_ids is None else tuple(sorted(set(schema_file_ids)))
+    key = (file_key, bool(include_negative))
     cached = store.schema_maps_cache.get(key)
     if cached is None:
-        cached = build_native_schema_maps(store, schema_file_ids=key)
+        cached = build_native_schema_maps(
+            store,
+            schema_file_ids=file_key,
+            include_negative=include_negative,
+        )
         store.schema_maps_cache[key] = cached
     return cached
 
