@@ -5,7 +5,19 @@ abbrev ClassId := Nat
 abbrev PropertyId := Nat
 abbrev IndividualId := Nat
 
--- Abstract syntax of selected OWL class expressions.
+-- SROIQ object roles. Inverses of inverses normalize to named roles.
+inductive RoleExpr where
+  | named : PropertyId → RoleExpr
+  | inverse : PropertyId → RoleExpr
+  | top : RoleExpr
+  | bottom : RoleExpr
+  deriving Repr, DecidableEq
+
+instance : Coe PropertyId RoleExpr := ⟨RoleExpr.named⟩
+
+-- Full SROIQ object-class grammar (datatype restrictions are separate).
+-- Role simplicity and regularity are ontology well-formedness conditions;
+-- the soundness proofs below do not require those restrictions.
 inductive ClassExpr where
   | named  : ClassId → ClassExpr
   | top    : ClassExpr
@@ -13,11 +25,22 @@ inductive ClassExpr where
   | inter  : ClassExpr → ClassExpr → ClassExpr
   | union  : ClassExpr → ClassExpr → ClassExpr
   | compl  : ClassExpr → ClassExpr
-  | some   : PropertyId → ClassExpr → ClassExpr
-  | all    : PropertyId → ClassExpr → ClassExpr
+  | some   : RoleExpr → ClassExpr → ClassExpr
+  | all    : RoleExpr → ClassExpr → ClassExpr
+  | oneOf : List IndividualId → ClassExpr
+  | hasSelf : RoleExpr → ClassExpr
+  | minCard : Nat → RoleExpr → ClassExpr → ClassExpr
+  | maxCard : Nat → RoleExpr → ClassExpr → ClassExpr
+  | exactCard : Nat → RoleExpr → ClassExpr → ClassExpr
   deriving Repr, DecidableEq
 
--- Selected OWL axiom types.
+-- Has-value is existential membership in a singleton nominal.
+-- Unqualified cardinalities use top; finite Boolean operations nest binary
+-- constructors, with top/bottom for empty intersection/union.
+def ClassExpr.hasValue (r : RoleExpr) (a : IndividualId) : ClassExpr :=
+  .some r (.oneOf [a])
+
+-- Selected OWL axiom types; the full RBox is outside this model.
 inductive Axiom where
   | subClassOf : ClassExpr → ClassExpr → Axiom
   | classAssertion : IndividualId → ClassExpr → Axiom

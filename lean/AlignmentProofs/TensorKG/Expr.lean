@@ -21,6 +21,16 @@ inductive ComputeExpr where
   | existsRestriction :
       PropertyId → ComputeExpr → ComputeExpr
 
+  -- Backward traversal of the same stored named-role edges. This separate
+  -- constructor preserves the existing forward evaluator and its callers.
+  | existsInverseRestriction :
+      PropertyId → ComputeExpr → ComputeExpr
+
+  -- Self restrictions test a diagonal entry of the stored relation.
+  -- Keep both directions explicit in the translation to OWL syntax.
+  | selfRestriction : PropertyId → ComputeExpr
+  | selfInverseRestriction : PropertyId → ComputeExpr
+
   deriving Repr, DecidableEq
 
 -- Translate a computational expression into the
@@ -30,5 +40,8 @@ def ComputeExpr.toOWL : ComputeExpr → ClassExpr
   | .inter p q => .inter p.toOWL q.toOWL
   | .union p q => .union p.toOWL q.toOWL
   | .existsRestriction r p => .some r p.toOWL
+  | .existsInverseRestriction r p => .some (.inverse r) p.toOWL
+  | .selfRestriction r => .hasSelf (.named r)
+  | .selfInverseRestriction r => .hasSelf (.inverse r)
 
 end AlignmentProofs.TensorKG

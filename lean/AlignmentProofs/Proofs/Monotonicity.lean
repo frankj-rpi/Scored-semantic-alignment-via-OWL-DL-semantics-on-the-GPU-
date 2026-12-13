@@ -149,6 +149,55 @@ theorem eval_monotone
       exact ⟨b, hb', by simp [hr, hp]⟩
 
 
+-- Backward traversal uses the same fixed relationship table and represented
+-- individuals. Growing score information therefore preserves its witnesses.
+  | existsInverseRestriction r p ih =>
+      intro h
+
+      change s.individuals.any
+        (fun b => s.rel r b a &&
+          eval s p b) = true at h
+
+      obtain ⟨b, hb, hw⟩ :=
+        List.any_eq_true.mp h
+
+      have hw' :
+          s.rel r b a = true ∧
+          eval s p b = true := by
+        simpa using hw
+
+      have hb' : b ∈ t.individuals := by
+        rw [← hst.1]
+        exact hb
+
+      have hr : t.rel r b a = true := by
+        rw [← hst.2.1]
+        exact hw'.1
+
+      have hp := ih b hw'.2
+
+      change t.individuals.any
+        (fun b => t.rel r b a &&
+          eval t p b) = true
+
+      apply List.any_eq_true.mpr
+
+      exact ⟨b, hb', by simp [hr, hp]⟩
+
+
+  -- StateLE fixes the relation table. Both diagonal tests therefore remain
+  -- true as score information grows; no witness search is needed here.
+  | selfRestriction r =>
+      intro h
+      change t.rel r a a = true
+      rw [← hst.2.1]
+      exact h
+  | selfInverseRestriction r =>
+      intro h
+      change t.rel r a a = true
+      rw [← hst.2.1]
+      exact h
+
 /-! ## 3. Inflationary updates -/
 
 -- Establishing a membership never removes any

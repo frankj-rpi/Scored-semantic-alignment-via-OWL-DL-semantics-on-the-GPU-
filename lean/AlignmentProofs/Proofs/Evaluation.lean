@@ -60,4 +60,24 @@ theorem eval_sound
         simpa using hb
       exact ⟨I.ind b, hs.2 r a b hb'.1, ih b hb'.2⟩
 
+  -- The witness denotes b, but the relation proof is oriented from b to a.
+  -- This is exactly the denotation of the inverse role; the filler induction
+  -- hypothesis is unchanged and permits arbitrary nested expressions.
+  | existsInverseRestriction r p ih =>
+      intro h
+      change s.individuals.any
+        (fun b => s.rel r b a && eval s p b) = true at h
+      obtain ⟨b, _, hb⟩ := List.any_eq_true.mp h
+      have hb' :
+          s.rel r b a = true ∧
+          eval s p b = true := by
+        simpa using hb
+      exact ⟨I.ind b, hs.2 r b a hb'.1, ih b hb'.2⟩
+  -- Relationship soundness directly justifies a diagonal lookup. For the
+  -- inverse role the semantic endpoints swap, but both are still I.ind a.
+  | selfRestriction r =>
+      exact hs.2 r a a
+  | selfInverseRestriction r =>
+      exact hs.2 r a a
+
 end AlignmentProofs.Proofs

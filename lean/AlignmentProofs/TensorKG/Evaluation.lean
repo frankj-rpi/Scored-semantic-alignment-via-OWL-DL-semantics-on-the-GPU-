@@ -22,4 +22,15 @@ def eval (s : State) :
       s.individuals.any
         (fun b => s.rel r a b && eval s p b)
 
+  -- At a, an inverse-role witness b must have the ORIGINAL edge r(b,a).
+  -- Only the lookup direction changes; no reverse edge is materialized.
+  | .existsInverseRestriction r p, a =>
+      s.individuals.any
+        (fun b => s.rel r b a && eval s p b)
+  -- Reversing an edge on the diagonal leaves its endpoints unchanged.
+  -- This models the edge-based HAS_SELF_RESTRICTION branch, without the
+  -- separate reflexive-property metadata shortcut in the Python evaluator.
+  | .selfRestriction r, a => s.rel r a a
+  | .selfInverseRestriction r, a => s.rel r a a
+
 end AlignmentProofs.TensorKG

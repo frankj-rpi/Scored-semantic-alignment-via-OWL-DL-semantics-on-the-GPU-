@@ -90,7 +90,9 @@ def signedImplications
 -- established by evaluating their structure.
 --
 -- Other expressions are read directly from their
--- corresponding score columns.
+-- corresponding score columns. Top/bottom-role existentials,
+-- nominals, top/bottom-role self and cardinality restrictions remain symbolic reads.
+-- No counting, equality reasoning, or closed-world negation is added.
 def compilePremise : ClassExpr → ComputeExpr
   | .inter c d =>
       .union
@@ -106,10 +108,23 @@ def compilePremise : ClassExpr → ComputeExpr
           (compilePremise c)
           (compilePremise d))
 
-  | .some r c =>
+  | .some (.named r) c =>
       .union
         (.atomic (.some r c))
         (.existsRestriction r (compilePremise c))
+
+  -- Preserve symbolic membership as well as evidence from incoming edges.
+  | .some (.inverse r) c =>
+      .union
+        (.atomic (.some (.inverse r) c))
+        (.existsInverseRestriction r (compilePremise c))
+
+  -- A self fact can be established symbolically even when no diagonal
+  -- edge is stored. Retain that seed alongside the structural edge test.
+  | .hasSelf (.named r) =>
+      .union (.atomic (.hasSelf (.named r))) (.selfRestriction r)
+  | .hasSelf (.inverse r) =>
+      .union (.atomic (.hasSelf (.inverse r))) (.selfInverseRestriction r)
 
   | c =>
       .atomic c

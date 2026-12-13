@@ -34,21 +34,6 @@ theorem normalizeRHS_sound
     ImplicationValid i I := by
   induction conclusion with
 
-  | named c =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
-  | top =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
-  | bottom =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
   | inter c d ihc ihd =>
       have hc :
           satisfies I (.subClassOf premise c) := by
@@ -68,22 +53,8 @@ theorem normalizeRHS_sound
       | inr hr =>
           exact ihd hd hr
 
-  | union c d ihc ihd =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
-  | compl c ih =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
-  | some r c ih =>
-      simp [normalizeRHS] at hi
-      subst i
-      exact h
-
-  | all r c ih =>
+  -- Only intersections decompose; all other conclusions remain intact.
+  | _ =>
       simp [normalizeRHS] at hi
       subst i
       exact h
@@ -187,26 +158,66 @@ theorem compilePremise_correct
       rfl
 
   | some r c ih =>
-      change
-        ((∃ y, I.rel r x y ∧ denotes I c y) ∨
-         (∃ y, I.rel r x y ∧
-           denotes I (compilePremise c).toOWL y)) ↔
-        (∃ y, I.rel r x y ∧ denotes I c y)
+      cases r with
+      | named r =>
+          change
+            ((∃ y, I.rel r x y ∧ denotes I c y) ∨
+             (∃ y, I.rel r x y ∧
+               denotes I (compilePremise c).toOWL y)) ↔
+            (∃ y, I.rel r x y ∧ denotes I c y)
 
-      constructor
-      · intro h
-        cases h with
-        | inl hknown =>
-            exact hknown
-        | inr hcomputed =>
-            obtain ⟨y, hr, hy⟩ := hcomputed
-            exact ⟨y, hr, (ih y).mp hy⟩
+          constructor
+          · intro h
+            cases h with
+            | inl hknown =>
+                exact hknown
+            | inr hcomputed =>
+                obtain ⟨y, hr, hy⟩ := hcomputed
+                exact ⟨y, hr, (ih y).mp hy⟩
 
-      · intro h
-        exact Or.inl h
+          · intro h
+            exact Or.inl h
 
-  | all r c ih =>
-      rfl
+      -- Mirror the forward case with the relation endpoints exchanged.
+      | inverse r =>
+          change
+            ((∃ y, I.rel r y x ∧ denotes I c y) ∨
+             (∃ y, I.rel r y x ∧
+               denotes I (compilePremise c).toOWL y)) ↔
+            (∃ y, I.rel r y x ∧ denotes I c y)
+
+          constructor
+          · intro h
+            cases h with
+            | inl hknown =>
+                exact hknown
+            | inr hcomputed =>
+                obtain ⟨y, hr, hy⟩ := hcomputed
+                exact ⟨y, hr, (ih y).mp hy⟩
+
+          · intro h
+            exact Or.inl h
+
+      | top => rfl
+      | bottom => rfl
+
+  | all r c ih => rfl
+  -- Symbolic reads preserve the expression exactly. StateSound justifies
+  -- consuming such a fact without a dedicated evaluator for its syntax.
+  | oneOf individuals => rfl
+  | hasSelf r =>
+      -- The seed and structural branches denote the same self relation.
+      -- Inverse self has the same diagonal semantics as named-role self.
+      cases r with
+      | named r =>
+          simp [compilePremise, ComputeExpr.toOWL, denotes, RoleExpr.denotes]
+      | inverse r =>
+          simp [compilePremise, ComputeExpr.toOWL, denotes, RoleExpr.denotes]
+      | top => rfl
+      | bottom => rfl
+  | minCard n r c ih => rfl
+  | maxCard n r c ih => rfl
+  | exactCard n r c ih => rfl
 
 
 /-! ## 5. Target DAG construction soundness -/
