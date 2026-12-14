@@ -3040,7 +3040,29 @@ def _load_fastkg_native_runtime_dataset(
         native_abox = _without_native_abox_literals(native_abox)
 
     t0 = perf_counter()
-    kg = native_abox_to_kgraph(native_abox, preprocessing_timings=timings)
+    # ``NativeSchemaMaps`` retains AllDifferent pairs as parser-global node
+    # IDs. Convert only at this final KGraph boundary so the device cardinality
+    # kernel can demand OWL-certified distinct witnesses rather than silently
+    # assuming a unique-name assumption.
+    all_different_terms = (
+        [
+            # ``NativeSchemaMaps`` uses the store's parser-global IDs;
+            # ``native_abox.mapping`` is a compact vocabulary. Resolve the
+            # former through the store term table before the final compact-ID
+            # lookup inside ``native_abox_to_kgraph``.
+            (store.abox.mapping.node_terms[left], store.abox.mapping.node_terms[right])
+            for left, right in schema_maps.all_different_pairs
+            if 0 <= left < len(store.abox.mapping.node_terms)
+            and 0 <= right < len(store.abox.mapping.node_terms)
+        ]
+        if schema_maps is not None
+        else ()
+    )
+    kg = native_abox_to_kgraph(
+        native_abox,
+        different_from_pairs=all_different_terms,
+        preprocessing_timings=timings,
+    )
     timings.kgraph_build_elapsed_ms = (perf_counter() - t0) * 1000.0
     return ReasoningDataset(
         schema_graph=None,  # type: ignore[arg-type]
@@ -6703,6 +6725,35 @@ def native_abox_to_kgraph(
             unique_name_assumption_for_cardinality=unique_name_assumption_for_cardinality,
     )
     return kg
+
+
+def _rebuild_native_abox_kgraph_preserving_runtime_metadata(
+    native_abox: NativeABox,
+    *,
+    previous_kg: KGraph,
+    preprocessing_timings: Optional[PreprocessingTimings] = None,
+) -> KGraph:
+    """Rebuild CSR after numeric edge saturation without dropping semantics.
+
+    Target-role closure changes only ABox edges. Equality representatives,
+    certified ``differentFrom``/``AllDifferent`` witness pairs, and RBox
+    annotations were already compiled into ``previous_kg`` and must survive
+    the CSR rebuild. Dropping the distinct-witness index silently disables
+    sound min-cardinality materialization.
+    """
+    rebuilt = native_abox_to_kgraph(
+        native_abox,
+        preprocessing_timings=preprocessing_timings,
+    )
+    rebuilt.reflexive_prop_mask = previous_kg.reflexive_prop_mask
+    rebuilt.transitive_prop_families = previous_kg.transitive_prop_families
+    rebuilt.sameas_canonical_node_idx = previous_kg.sameas_canonical_node_idx
+    rebuilt.different_from_pairs = previous_kg.different_from_pairs
+    rebuilt.different_from_pair_codes = previous_kg.different_from_pair_codes
+    rebuilt.unique_name_assumption_for_cardinality = (
+        previous_kg.unique_name_assumption_for_cardinality
+    )
+    return rebuilt
 
 
 def _align_source_native_abox_vocabulary(
@@ -12977,7 +13028,11 @@ def materialize_native_runtime_target_roles(
     )
     timings.native_abox_target_role_elapsed_ms += (perf_counter() - t0) * 1000.0
     t0 = perf_counter()
-    dataset.kg = native_abox_to_kgraph(dataset.native_abox, preprocessing_timings=timings)
+    dataset.kg = _rebuild_native_abox_kgraph_preserving_runtime_metadata(
+        dataset.native_abox,
+        previous_kg=dataset.kg,
+        preprocessing_timings=timings,
+    )
     timings.kgraph_build_elapsed_ms += (perf_counter() - t0) * 1000.0
     dataset.preprocessing_timings = timings
     return dataset
@@ -14515,7 +14570,10 @@ def materialize_positive_sufficient_class_inferences(
                             schema_graph=updated.schema_graph,
                             data_graph=updated.data_graph,
                             ontology_graph=updated.ontology_graph,
-                            kg=native_abox_to_kgraph(updated_abox),
+                            kg=_rebuild_native_abox_kgraph_preserving_runtime_metadata(
+                                updated_abox,
+                                previous_kg=updated.kg,
+                            ),
                             mapping=updated_abox.mapping,
                             native_abox=updated_abox,
                             native_schema_store=updated.native_schema_store,
@@ -14550,7 +14608,10 @@ def materialize_positive_sufficient_class_inferences(
                         native_fast_dataset = ReasoningDataset(
                             schema_graph=updated.schema_graph, data_graph=updated.data_graph,
                             ontology_graph=updated.ontology_graph,
-                            kg=native_abox_to_kgraph(saturated), mapping=updated.mapping,
+                            kg=_rebuild_native_abox_kgraph_preserving_runtime_metadata(
+                                saturated,
+                                previous_kg=updated.kg,
+                            ), mapping=updated.mapping,
                             native_abox=saturated, native_schema_store=updated.native_schema_store,
                             native_schema_file_ids=updated.native_schema_file_ids,
                         )
