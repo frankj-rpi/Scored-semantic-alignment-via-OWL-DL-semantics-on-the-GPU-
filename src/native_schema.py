@@ -1500,6 +1500,15 @@ def compile_native_sufficient_rule_specs(
             fillers = values(expr, on_class_id)
             child = (NativeSufficientConditionSpec(kind="top"),) if not fillers else normalize(fillers[0], visiting)
             return (NativeSufficientConditionSpec(kind="min_cardinality", prop_id=prop_id_value, prop_direction=direction, cardinality_target=cardinality, children=child),) if child and len(child) == 1 else None
+        # For positive sufficient-condition lowering, an exact cardinality of
+        # one safely contributes its existential lower bound.  Do not encode
+        # the upper-bound/equality side here: that requires separate negative
+        # or equality reasoning and must not weaken the soundness contract.
+        exact_values = values(expr, qualified_cardinality_id) or values(expr, cardinality_id)
+        if len(exact_values) == 1 and literal_int(exact_values[0]) == 1:
+            fillers = values(expr, on_class_id)
+            child = (NativeSufficientConditionSpec(kind="top"),) if not fillers else normalize(fillers[0], visiting)
+            return (NativeSufficientConditionSpec(kind="exists", prop_id=prop_id_value, prop_direction=direction, children=child),) if child and len(child) == 1 else None
         return None
 
     def unsupported_reasons(expr: int, seen: set[int] | None = None) -> tuple[str, ...]:
@@ -1523,7 +1532,8 @@ def compile_native_sufficient_rule_specs(
             reasons.add("all_values_from")
         if values(expr, max_qualified_id) or values(expr, max_cardinality_id):
             reasons.add("max_cardinality")
-        if values(expr, qualified_cardinality_id) or values(expr, cardinality_id):
+        exact_values = values(expr, qualified_cardinality_id) or values(expr, cardinality_id)
+        if exact_values and not (len(exact_values) == 1 and literal_int(exact_values[0]) == 1):
             reasons.add("exact_cardinality")
         for predicate in (union_id, intersection_id):
             for head in values(expr, predicate):
