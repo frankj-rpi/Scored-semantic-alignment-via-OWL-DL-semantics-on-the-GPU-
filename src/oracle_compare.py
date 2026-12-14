@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from xml.etree import ElementTree
 from ctypes import wintypes
 
 import torch
@@ -39,6 +40,7 @@ from .ontology_parse import (
     ReasoningDataset,
     StratifiedMaterializationResult,
     build_reasoning_dataset_from_graphs,
+    collect_sameas_equivalence_map,
     collect_referenced_named_classes_for_class,
     get_named_class_dependency_cycle_component,
     collect_inferable_named_classes,
@@ -81,6 +83,9 @@ DEFAULT_OWLAPI_HOME = Path(__file__).resolve().parents[1] / "comparison" / "owla
 
 
 ORACLE_NS = Namespace("urn:dag-oracle:")
+KNOWN_ORACLE_BACKENDS = frozenset({"owlrl", "owlready2", "elk", "openllet"})
+KONCLUDE_FILE_ORACLE = "konclude-file"
+KNOWN_ORACLE_SOURCES = KNOWN_ORACLE_BACKENDS | {KONCLUDE_FILE_ORACLE}
 
 
 @dataclass
@@ -94,6 +99,125 @@ class BackendQueryResult:
     status: str = "ok"
     consistent: Optional[bool] = None
     error: Optional[str] = None
+
+
+def resolve_oracle_sources(sources: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Separate recognized backend names from existing materialization files.
+
+    This is deliberately strict: a misspelled backend and a missing oracle
+    file both fail before schema/data loading or engine execution.
+    """
+    backends: list[str] = []
+    realization_paths: list[str] = []
+    for source in sources:
+        normalized = source.strip().lower()
+        if normalized in KNOWN_ORACLE_SOURCES:
+            backends.append(normalized)
+            continue
+        path = Path(source)
+        if not path.is_file():
+            known = ", ".join(sorted(KNOWN_ORACLE_SOURCES))
+            raise ValueError(
+                f"Unknown oracle source {source!r}. Expected one of {known}, "
+                "or a path to an existing RDF/OWL 2 XML realization file."
+            )
+        realization_paths.append(str(path))
+    return tuple(backends), tuple(realization_paths)
+
+
+def resolve_konclude_file_oracle_paths(data_paths: Sequence[str]) -> tuple[str, ...]:
+    """Map each data filename ``X`` to ``data/konclude/Output_X``.
+
+    Konclude is run independently, so its materialization is a cache-like
+    external artifact.  Missing artifacts are an input error rather than a
+    fallback condition.
+    """
+    resolved = tuple(
+        str(Path("data") / "konclude" / f"Output_{Path(data_path).name}")
+        for data_path in data_paths
+    )
+    missing = [path for path in resolved if not Path(path).is_file()]
+    if missing:
+        raise ValueError(
+            "konclude-file requires existing realization file(s): " + ", ".join(missing)
+        )
+    return resolved
+
+
+def _owl_xml_class_assertions(path: str | Path) -> Optional[Set[tuple[URIRef, URIRef]]]:
+    """Read the named ClassAssertion fragment emitted by Konclude's realisation CLI."""
+    root = ElementTree.parse(path).getroot()
+    if root.tag.rsplit("}", 1)[-1] != "Ontology":
+        return None
+    assertions: Set[tuple[URIRef, URIRef]] = set()
+    for assertion in root.iter():
+        if assertion.tag.rsplit("}", 1)[-1] != "ClassAssertion":
+            continue
+        class_iri: Optional[str] = None
+        individual_iri: Optional[str] = None
+        for child in assertion:
+            local_name = child.tag.rsplit("}", 1)[-1]
+            if local_name == "Class" and child.get("IRI"):
+                class_iri = child.get("IRI")
+            elif local_name == "NamedIndividual" and child.get("IRI"):
+                individual_iri = child.get("IRI")
+        if class_iri is not None and individual_iri is not None:
+            assertions.add((URIRef(individual_iri), URIRef(class_iri)))
+    return assertions
+
+
+def run_materialized_realization_queries(
+    realization_paths: Sequence[str | Path],
+    *,
+    target_classes: Sequence[URIRef],
+    candidate_terms: Set[Identifier],
+    backend_name: str = "materialized-file",
+) -> BackendQueryResult:
+    """Read a precomputed RDF realization as an oracle result.
+
+    A realization file can contain ordinary RDF ``rdf:type`` assertions or
+    OWL 2 XML ``ClassAssertion`` axioms (the form emitted by Konclude's
+    ``realisation -o`` command). This intentionally does not invoke a
+    reasoner: it makes expensive external realizations reusable.
+    Terms outside the engine's candidate ABox are ignored so the comparison
+    measures the same population on both sides.
+    """
+    started = perf_counter()
+    members_by_target: Dict[URIRef, Set[Identifier]] = {
+        target: set() for target in target_classes
+    }
+    try:
+        assertions: Set[tuple[Identifier, URIRef]] = set()
+        for path in realization_paths:
+            owl_xml_assertions = _owl_xml_class_assertions(path)
+            if owl_xml_assertions is not None:
+                assertions.update(owl_xml_assertions)
+                continue
+            realization_graph = Graph()
+            realization_graph.parse(str(path))
+            assertions.update(
+                (subject, object_)
+                for subject, object_ in realization_graph.subject_objects(RDF.type)
+                if isinstance(object_, URIRef)
+            )
+        for target in target_classes:
+            members_by_target[target].update(
+                subject for subject, asserted_class in assertions
+                if asserted_class == target and subject in candidate_terms
+            )
+        return BackendQueryResult(
+            backend=backend_name,
+            elapsed_ms=(perf_counter() - started) * 1000.0,
+            members_by_target=members_by_target,
+        )
+    except Exception as exc:
+        return BackendQueryResult(
+            backend=backend_name,
+            elapsed_ms=(perf_counter() - started) * 1000.0,
+            members_by_target=members_by_target,
+            status="error",
+            error=f"Could not read materialized realization file: {exc}",
+        )
 
 
 @dataclass
@@ -475,6 +599,41 @@ def _expand_sameas_results_for_reporting(
         expanded_members_by_target[target_term] = expanded_members
         expanded_scores_by_target[target_term] = expanded_scores
     return expanded_members_by_target, expanded_scores_by_target
+
+
+def expand_oracle_results_sameas_for_reporting(
+    dataset: Optional[ReasoningDataset],
+    oracle_results: Sequence[BackendQueryResult],
+    *,
+    sameas_equivalence_map: Optional[Dict[Identifier, Sequence[Identifier]]] = None,
+) -> None:
+    """Normalize oracle memberships to the engine's equality-reporting view.
+
+    Several external realization tools report one representative of an
+    ``owl:sameAs`` component.  Engine results deliberately expand every alias
+    before public reporting, so apply the identical expansion to oracle
+    membership sets before calculating a parity diff.
+    """
+    # The native data set deliberately only records equality components needed
+    # by its ABox representation.  That omits valid *punned* components such
+    # as a term used as both class and individual.  Oracle reports are a
+    # semantic comparison, so use the complete RDF sameAs closure when it is
+    # available rather than inheriting that storage optimisation.
+    if sameas_equivalence_map:
+        for backend in oracle_results:
+            expanded_by_target: Dict[URIRef, Set[Identifier]] = {}
+            for target, members in backend.members_by_target.items():
+                expanded = set(members)
+                for member in tuple(expanded):
+                    expanded.update(sameas_equivalence_map.get(member, ()))
+                expanded_by_target[target] = expanded
+            backend.members_by_target = expanded_by_target
+        return
+
+    for backend in oracle_results:
+        backend.members_by_target, _unused_scores = _expand_sameas_results_for_reporting(
+            dataset, backend.members_by_target, {}
+        )
 
 
 def normalize_engine_profile_name(profile: Optional[str]) -> str:
@@ -1790,6 +1949,40 @@ def resolve_target_classes(
             resolved_targets=[],
             skipped_targets=[],
         )
+
+    # A bulk stratified selector used to compile the same schema program once
+    # per candidate merely to prove that an atomic target can be represented.
+    # On OWL2Bench that turns ``all`` into hundreds of complete RDFLib schema
+    # traversals.  A fastkg dataset already has one parser-global vocabulary
+    # and an ID-native vocabulary, so validate that vocabulary once and retain
+    # the selector's established RDFLib meaning for the list
+    # of requested named IRIs.  Any vocabulary mismatch deliberately falls
+    # through to the reference resolver below.
+    native_store = getattr(data_graph, "_fastkg_native_store", None)
+    is_bulk_selector = any(
+        spec.strip().lower()
+        in {"all", "all-named-classes", "all-defined-classes", "all-inferable-classes"}
+        for spec in requested_specs
+    )
+    if engine_mode == "stratified" and is_bulk_selector and native_store is not None:
+        try:
+            # Do not compile the full sufficient-rule program here: execution
+            # will lazily compile/cache it when needed, while selector
+            # discovery only needs to establish that every requested atomic
+            # target has a native class ID.
+            native_class_ids = native_store.abox.mapping.class_to_idx
+            if all(target in native_class_ids for target in ordered_candidates):
+                return TargetResolutionResult(
+                    requested_specs=requested_specs,
+                    resolved_targets=ordered_candidates,
+                    skipped_targets=[],
+                )
+        except Exception:
+            # Native selection is an optimization, never a source of changed
+            # selector semantics.  The reference resolver below reports the
+            # original target-specific diagnostic if native setup is unable to
+            # represent this schema.
+            pass
 
     mapping = build_rdflib_mapping(
         schema_graph,
@@ -4876,6 +5069,13 @@ def run_oracle_comparison(
     def _progress(message: str) -> None:
         print(message, flush=True)
 
+    oracle_backends, oracle_realization_paths = resolve_oracle_sources(oracle_backends)
+    konclude_file_paths: tuple[str, ...] = ()
+    if KONCLUDE_FILE_ORACLE in oracle_backends:
+        konclude_file_paths = resolve_konclude_file_oracle_paths(data_paths)
+        oracle_backends = tuple(
+            backend for backend in oracle_backends if backend != KONCLUDE_FILE_ORACLE
+        )
     engine_mode = normalize_engine_mode_name(engine_mode)
     effective_query_mode = resolve_oracle_query_mode(query_mode, engine_mode)
     super_dag = resolve_super_dag_mode(super_dag, profile)
@@ -5027,7 +5227,7 @@ def run_oracle_comparison(
         for aliases in engine_result.dataset.sameas_members_by_canonical.values():
             candidate_terms.update(aliases)
     ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
-    if oracle_backends:
+    if oracle_backends or oracle_realization_paths:
         _progress("Building oracle query graph...")
     query_graph_t0 = perf_counter()
     query_graph, query_class_by_target = build_oracle_query_graph(
@@ -5037,10 +5237,31 @@ def run_oracle_comparison(
         bridge_supported_definitions=bridge_supported_definitions,
     )
     query_graph_elapsed_ms = (perf_counter() - query_graph_t0) * 1000.0
-    if oracle_backends:
+    if oracle_backends or oracle_realization_paths:
         _progress("Finished building oracle query graph.")
 
     oracle_results: List[BackendQueryResult] = []
+    if konclude_file_paths:
+        _progress("Reading Konclude realization oracle...")
+        oracle_results.append(
+            run_materialized_realization_queries(
+                konclude_file_paths,
+                target_classes=target_terms,
+                candidate_terms=candidate_terms,
+                backend_name=KONCLUDE_FILE_ORACLE,
+            )
+        )
+        _progress("Finished reading Konclude realization oracle.")
+    if oracle_realization_paths:
+        _progress("Reading materialized realization oracle...")
+        oracle_results.append(
+            run_materialized_realization_queries(
+                oracle_realization_paths,
+                target_classes=target_terms,
+                candidate_terms=candidate_terms,
+            )
+        )
+        _progress("Finished reading materialized realization oracle.")
     for backend in oracle_backends:
         _progress(f"Starting oracle backend: {backend}...")
         if backend == "owlrl":
@@ -5091,6 +5312,12 @@ def run_oracle_comparison(
         else:
             raise ValueError(f"Unsupported oracle backend: {backend}")
         _progress(f"Finished oracle backend: {backend}.")
+
+    expand_oracle_results_sameas_for_reporting(
+        engine_result.dataset,
+        oracle_results,
+        sameas_equivalence_map=collect_sameas_equivalence_map(ontology_graph),
+    )
 
     print(f"Schema load time: {_format_elapsed_seconds(schema_load_elapsed_ms)}")
     print(f"Data load time: {_format_elapsed_seconds(data_load_elapsed_ms)}")
@@ -5354,9 +5581,11 @@ def main() -> None:
     parser.add_argument(
         "--oracles",
         nargs="+",
-        choices=["owlrl", "owlready2", "elk", "openllet"],
         default=[],
-        help="Which oracle backends to run. Default: none (engine-only).",
+        help=(
+            "Oracle backend names (owlrl, owlready2, elk, openllet), `konclude-file` "
+            "(data/konclude/Output_<data filename>), and/or realization-file paths. Default: none."
+        ),
     )
     parser.add_argument(
         "--owlready2-reasoner",
@@ -5414,6 +5643,13 @@ def main() -> None:
     parser.add_argument("--max-diff-items", type=int, default=20)
 
     args = parser.parse_args()
+
+    try:
+        resolve_oracle_sources(args.oracles)
+        if KONCLUDE_FILE_ORACLE in {source.strip().lower() for source in args.oracles}:
+            resolve_konclude_file_oracle_paths(args.data)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     run_oracle_comparison(
         schema_paths=args.schema,

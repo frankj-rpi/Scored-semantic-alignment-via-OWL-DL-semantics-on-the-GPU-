@@ -15,15 +15,24 @@ from .oracle_compare import (
     build_oracle_query_graph,
     format_engine_timing_breakdown,
     format_skipped_target_warnings,
+    expand_oracle_results_sameas_for_reporting,
     resolve_target_classes,
+    resolve_oracle_sources,
+    resolve_konclude_file_oracle_paths,
     resolve_super_dag_mode,
     run_elk_queries,
     run_engine_queries,
+    run_materialized_realization_queries,
     run_owlready2_queries,
     run_owlrl_queries,
     validate_elk_backend,
 )
-from .ontology_parse import attach_fastkg_native_store_if_available, load_data_graph, load_rdflib_graph
+from .ontology_parse import (
+    attach_fastkg_native_store_if_available,
+    collect_sameas_equivalence_map,
+    load_data_graph,
+    load_rdflib_graph,
+)
 
 
 def _merge_graphs(*graphs: Graph) -> Graph:
@@ -54,6 +63,27 @@ def _summarize_backend_agreement(
         if engine_members_by_target.get(target_term, set()) == backend.members_by_target.get(target_term, set()):
             agreed += 1
     return agreed, compared
+
+
+def _summarize_backend_coverage(
+    *,
+    targets: Sequence[URIRef],
+    engine_members_by_target: Dict[URIRef, Set[Identifier]],
+    backend: BackendQueryResult,
+) -> tuple[int, int, int]:
+    """Return true positives, engine-only, and oracle-only type assertions."""
+    true_positives = 0
+    engine_only = 0
+    oracle_only = 0
+    if backend.status != "ok":
+        return true_positives, engine_only, oracle_only
+    for target_term in targets:
+        engine_members = engine_members_by_target.get(target_term, set())
+        oracle_members = backend.members_by_target.get(target_term, set())
+        true_positives += len(engine_members & oracle_members)
+        engine_only += len(engine_members - oracle_members)
+        oracle_only += len(oracle_members - engine_members)
+    return true_positives, engine_only, oracle_only
 
 
 def run_owl2bench_benchmark(
@@ -92,6 +122,13 @@ def run_owl2bench_benchmark(
     super_dag: str = "auto",
     verbose: bool = False,
 ) -> None:
+    oracle_backends, oracle_realization_paths = resolve_oracle_sources(oracle_backends)
+    konclude_file_paths: tuple[str, ...] = ()
+    if "konclude-file" in oracle_backends:
+        konclude_file_paths = resolve_konclude_file_oracle_paths(data_paths)
+        oracle_backends = tuple(
+            backend for backend in oracle_backends if backend != "konclude-file"
+        )
     profile_options = apply_engine_profile(
         profile=profile,
         materialize_hierarchy=materialize_hierarchy,
@@ -131,7 +168,12 @@ def run_owl2bench_benchmark(
     print(f"Schema files: {len(schema_paths)}")
     print(f"Data files: {len(data_paths)}")
     print(f"Requested target selector(s): {', '.join(target_class_specs)}")
-    print(f"Oracles: {', '.join(oracle_backends) if oracle_backends else 'none'}")
+    requested_oracles = [*oracle_backends]
+    if konclude_file_paths:
+        requested_oracles.append("konclude-file")
+    if oracle_realization_paths:
+        requested_oracles.append("materialized-file")
+    print(f"Oracles: {', '.join(requested_oracles) if requested_oracles else 'none'}")
 
     resolved_elk_classpath = elk_classpath
     if "elk" in oracle_backends:
@@ -223,6 +265,23 @@ def run_owl2bench_benchmark(
         candidate_terms = set(engine_result.dataset.mapping.node_terms) if engine_result.dataset else set()
 
         oracle_results: List[BackendQueryResult] = []
+        if konclude_file_paths:
+            oracle_results.append(
+                run_materialized_realization_queries(
+                    konclude_file_paths,
+                    target_classes=resolution.resolved_targets,
+                    candidate_terms=candidate_terms,
+                    backend_name="konclude-file",
+                )
+            )
+        if oracle_realization_paths:
+            oracle_results.append(
+                run_materialized_realization_queries(
+                    oracle_realization_paths,
+                    target_classes=resolution.resolved_targets,
+                    candidate_terms=candidate_terms,
+                )
+            )
         for backend in oracle_backends:
             if backend == "owlrl":
                 oracle_results.append(
@@ -270,6 +329,12 @@ def run_owl2bench_benchmark(
             else:
                 raise ValueError(f"Unsupported oracle backend: {backend}")
 
+        expand_oracle_results_sameas_for_reporting(
+            engine_result.dataset,
+            oracle_results,
+            sameas_equivalence_map=collect_sameas_equivalence_map(ontology_graph),
+        )
+
         print(f"Engine threshold: {threshold}")
         print(f"Engine time: {_format_elapsed_seconds(engine_result.elapsed_ms)}")
         print(f"Total engine matches: {_count_total_matches(engine_result.members_by_target)}")
@@ -287,9 +352,20 @@ def run_owl2bench_benchmark(
                 engine_members_by_target=engine_result.members_by_target,
                 backend=backend,
             )
+            true_positives, engine_only, oracle_only = _summarize_backend_coverage(
+                targets=resolution.resolved_targets,
+                engine_members_by_target=engine_result.members_by_target,
+                backend=backend,
+            )
+            oracle_total = true_positives + oracle_only
+            engine_total = true_positives + engine_only
+            recall = true_positives / oracle_total if oracle_total else 1.0
+            precision = true_positives / engine_total if engine_total else 1.0
             print(
                 f"{backend.backend}: time={_format_elapsed_seconds(backend.elapsed_ms)}, "
-                f"status={status}, target agreement={agreed}/{compared}"
+                f"status={status}, target agreement={agreed}/{compared}, "
+                f"coverage tp={true_positives}, engine_only={engine_only}, oracle_only={oracle_only}, "
+                f"precision={precision:.4f}, recall={recall:.4f}"
             )
             if backend.error:
                 print(f"  error: {backend.error}")
@@ -517,9 +593,11 @@ def main() -> None:
     parser.add_argument(
         "--oracles",
         nargs="+",
-        choices=["owlrl", "owlready2", "elk", "openllet"],
         default=[],
-        help="Which oracle backends to run. Default: none (engine-only).",
+        help=(
+            "Oracle backend names (owlrl, owlready2, elk, openllet), `konclude-file` "
+            "(data/konclude/Output_<data filename>), and/or realization-file paths. Default: none."
+        ),
     )
     parser.add_argument("--owlready2-reasoner", choices=["hermit", "pellet"], default="hermit")
     parser.add_argument(
@@ -539,6 +617,13 @@ def main() -> None:
     parser.add_argument("--verbose", action="store_true")
 
     args = parser.parse_args()
+
+    try:
+        resolve_oracle_sources(args.oracles)
+        if "konclude-file" in {source.strip().lower() for source in args.oracles}:
+            resolve_konclude_file_oracle_paths(args.data)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     run_owl2bench_benchmark(
         schema_paths=args.schema,
