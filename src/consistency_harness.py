@@ -248,13 +248,6 @@ def run_generated_case_engine_queries(
     loader parity rather than conflating the two.
     """
     normalized = _normalize_generated_case_loader(data_loader)
-    if normalized in {"fastkg", "both"} and engine_kwargs.get("engine_mode") != "stratified":
-        raise ValueError(
-            "Generated fastkg coverage currently supports engine_mode='stratified' only. "
-            "The admissibility paths still require a mutable compatibility ontology graph; "
-            "use data_loader='rdflib' until that consumer is migrated."
-        )
-
     def run_one(loader: str):
         with _generated_case_graphs(case, loader) as (schema_graph, data_graph):
             return run_engine_queries(

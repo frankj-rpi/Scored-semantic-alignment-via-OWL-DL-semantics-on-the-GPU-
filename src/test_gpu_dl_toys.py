@@ -27,7 +27,14 @@ from .oracle_compare import (
     run_owlapi_reasoner_queries,
     validate_owlapi_reasoner_backend,
 )
-from .ontology_parse import aggregate_rdflib_graphs, load_rdflib_graph, load_data_graph, _copy_graph, _materialize_sameas_closure_in_place
+from .ontology_parse import (
+    _copy_graph,
+    _materialize_sameas_closure_in_place,
+    aggregate_rdflib_graphs,
+    attach_fastkg_native_store_if_available,
+    load_data_graph,
+    load_rdflib_graph,
+)
 from .rdf_adapter import NativeABoxAdapter
 from .ontology_parse import collect_negative_fragment_support_status
 from .native_preprocessing_parity import (
@@ -390,9 +397,16 @@ def _run_case(
     mode: str,
     device: str,
     owlapi_home: Optional[str],
+    data_loader: str,
 ) -> tuple[str, CoverageGrade, List[str]]:
     schema_graph = load_rdflib_graph(toy_case.schema, cache_mode="off")
-    data_graph = load_rdflib_graph(toy_case.data, cache_mode="off")
+    data_graph = load_data_graph(toy_case.data, data_loader=data_loader)
+    attach_fastkg_native_store_if_available(
+        data_graph,
+        schema_paths=[toy_case.schema],
+        data_paths=[toy_case.data],
+        data_loader=data_loader,
+    )
 
     profile = "gpu-dl"
     resolved_profile = normalize_engine_profile_name(profile)
@@ -610,6 +624,15 @@ def main() -> None:
         help="Engine device to use for gpu-dl toy checks. Default: cpu.",
     )
     parser.add_argument(
+        "--data-loader",
+        choices=["auto", "fastkg", "rdflib"],
+        default="rdflib",
+        help=(
+            "ABox parser route for engine execution. `auto` prefers fastkg when installed; "
+            "the Openllet oracle always receives its RDFLib compatibility graph."
+        ),
+    )
+    parser.add_argument(
         "--owlapi-home",
         default=str(DEFAULT_OWLAPI_HOME),
         help="Path to OWLAPI/Openllet helper home. Default: comparison/owlapi-5.5.1",
@@ -769,6 +792,7 @@ def main() -> None:
                     mode=mode,
                     device=args.device,
                     owlapi_home=args.owlapi_home,
+                    data_loader=args.data_loader,
                 )
             except Exception as exc:
                 status, grade, details = "FAIL", CoverageGrade.COMPLETE, [f"exception: {exc}"]

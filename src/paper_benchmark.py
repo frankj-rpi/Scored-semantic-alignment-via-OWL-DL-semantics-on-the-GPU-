@@ -4,6 +4,8 @@ import argparse
 import csv
 import hashlib
 import json
+import os
+import platform
 import traceback
 from dataclasses import dataclass
 from datetime import datetime
@@ -167,12 +169,90 @@ def _append_jsonl(path: Path, payload: dict) -> None:
 
 def _append_csv_row(path: Path, row: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_header = not path.exists()
+    # A benchmark can be resumed after the harness gains a new measurement
+    # column.  Rewrite the small append-only result table once in that case so
+    # the new values are retained rather than silently ignored by DictWriter.
+    existing_rows: List[dict] = []
+    fieldnames = list(row.keys())
+    if path.exists():
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            existing_rows = list(reader)
+            existing_fields = reader.fieldnames or []
+        fieldnames = list(dict.fromkeys([*existing_fields, *fieldnames]))
+        if set(row) - set(existing_fields):
+            with path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(existing_rows)
     with path.open("a", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(row.keys()))
-        if write_header:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        if not existing_rows and not path.exists():
             writer.writeheader()
         writer.writerow(row)
+
+
+def _physical_memory_bytes() -> Optional[int]:
+    """Return installed physical RAM without adding a benchmark dependency."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(MemoryStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullTotalPhys)
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        page_count = os.sysconf("SC_PHYS_PAGES")
+        return int(page_size * page_count)
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _system_metadata() -> dict:
+    """Capture a reproducible host/runtime fingerprint for timing rows."""
+    cuda_available = bool(torch.cuda.is_available())
+    gpu_name: Optional[str] = None
+    gpu_memory: Optional[int] = None
+    gpu_capability: Optional[str] = None
+    if cuda_available:
+        try:
+            properties = torch.cuda.get_device_properties(0)
+            gpu_name = properties.name
+            gpu_memory = int(properties.total_memory)
+            gpu_capability = f"{properties.major}.{properties.minor}"
+        except Exception:
+            # A CUDA runtime can be visible while device interrogation is
+            # unavailable (for example, container permission restrictions).
+            pass
+    return {
+        "system_os": platform.system(),
+        "system_os_release": platform.release(),
+        "system_machine": platform.machine(),
+        "system_cpu_model": platform.processor() or None,
+        "system_cpu_logical_cores": os.cpu_count(),
+        "system_ram_bytes": _physical_memory_bytes(),
+        "system_python_version": platform.python_version(),
+        "system_torch_version": torch.__version__,
+        "system_torch_cuda_version": torch.version.cuda,
+        "system_cuda_available": cuda_available,
+        "system_gpu_name": gpu_name,
+        "system_gpu_total_memory_bytes": gpu_memory,
+        "system_gpu_compute_capability": gpu_capability,
+    }
 
 
 def _safe_mean(values: List[float]) -> Optional[float]:
@@ -479,6 +559,7 @@ def run_paper_benchmark(
     log_output_path = Path(log_path) if log_path is not None else csv_output_path.with_suffix(".log.jsonl")
     planned_runs = _plan_runs(dataset_paths, reasoners, profiles, devices, engine_modes)
     total_runs = len(planned_runs)
+    system_metadata = _system_metadata()
     benchmark_include_literals = any(
         normalize_engine_profile_name(profile) == "gpu-dl" for profile in profiles
     )
@@ -581,6 +662,7 @@ def run_paper_benchmark(
 
             row_base = {
                 "benchmark_id": benchmark_id,
+                **system_metadata,
                 "run_index": run.run_index,
                 "dataset_name": dataset_name,
                 "target_class_count": len(target_terms),

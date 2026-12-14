@@ -54,6 +54,7 @@ from .ontology_parse import (
     materialize_positive_sufficient_class_inferences,
     materialize_negative_class_blockers,
     materialize_negative_class_inferences,
+    materialize_native_runtime_negative_class_blockers,
     materialize_native_runtime_negative_class_inferences,
     materialize_stratified_class_inferences,
     materialize_supported_class_inferences,
@@ -1458,10 +1459,21 @@ def _collect_supported_negative_blocked_members_by_target(
         negative_materialization = _materialize_runtime_negative_classes(
             dataset, target_classes, threshold
         )
-    negative_blockers = materialize_negative_class_blockers(
-        dataset=negative_materialization.dataset,
-        target_classes=target_classes,
-    )
+    blocker_dataset = negative_materialization.dataset
+    if (
+        blocker_dataset.native_schema_store is not None
+        and blocker_dataset.native_schema_file_ids is not None
+    ):
+        negative_blockers = materialize_native_runtime_negative_class_blockers(
+            blocker_dataset,
+            target_classes=target_classes,
+            threshold=threshold,
+        )
+    else:
+        negative_blockers = materialize_negative_class_blockers(
+            dataset=blocker_dataset,
+            target_classes=target_classes,
+        )
     blocked_members_by_target: Dict[URIRef, Set[Identifier]] = {
         target_term: set() for target_term in target_classes
     }
