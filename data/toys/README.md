@@ -40,6 +40,10 @@ distinctness from different RDF names alone.
 functional object property: two fillers of one subject are merged, so a type
 assertion on either filler propagates to the other.
 
+`toy_irreflexive_distinctness` verifies that an asserted irreflexive-role
+edge certifies its endpoints as distinct.  The certificate is then consumed
+by a separate qualified minimum-cardinality restriction.
+
 `toy_konclude_min_cardinality_alldifferent.owl` is a self-contained external-
 oracle regression probe.  It entails `AtLeastThreeC(a)` solely from three
 `r.C` successors certified distinct by `owl:AllDifferent`; it is kept in

@@ -1,0 +1,5 @@
+@prefix ex: <http://example.org/irreflexive-distinctness#> .
+
+ex:x ex:r ex:y, ex:z .
+ex:y a ex:C ; ex:separates ex:z .
+ex:z a ex:C .

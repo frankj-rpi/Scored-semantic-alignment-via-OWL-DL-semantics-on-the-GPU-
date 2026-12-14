@@ -193,6 +193,12 @@ TOY_CASES: tuple[ToyCase, ...] = (
         target_class_specs=("http://example.org/functional-object-equality#Tagged",),
     ),
     ToyCase(
+        name="toy_irreflexive_distinctness",
+        schema="data/toys/toy_irreflexive_distinctness_schema.ttl",
+        data="data/toys/toy_irreflexive_distinctness_data.ttl",
+        target_class_specs=("http://example.org/irreflexive-distinctness#Target",),
+    ),
+    ToyCase(
         name="toy_hobby_chain",
         schema="data/toys/toy_hobby_chain_schema.ttl",
         data="data/toys/toy_hobby_chain_data.ttl",

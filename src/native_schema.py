@@ -414,6 +414,7 @@ class NativeSchemaMaps:
     transitive_properties: tuple[int, ...]
     reflexive_properties: tuple[int, ...]
     functional_properties: tuple[int, ...]
+    irreflexive_properties: tuple[int, ...]
     singleton_nominals: dict[int, int]
     has_key_axioms: dict[int, tuple[int, ...]]
     explicit_sameas_pairs: tuple[tuple[int, int], ...]
@@ -833,6 +834,7 @@ def build_native_schema_maps(
             transitive_properties=typed_properties(OWL.TransitiveProperty),
             reflexive_properties=typed_properties(OWL.ReflexiveProperty),
             functional_properties=typed_properties(OWL.FunctionalProperty),
+            irreflexive_properties=typed_properties(OWL.IrreflexiveProperty),
             singleton_nominals=singleton_nominals,
             has_key_axioms=has_key_axioms,
             explicit_sameas_pairs=sameas_pairs,
@@ -1091,6 +1093,7 @@ def build_native_schema_maps(
         transitive_properties=typed_properties(OWL.TransitiveProperty),
         reflexive_properties=typed_properties(OWL.ReflexiveProperty),
         functional_properties=typed_properties(OWL.FunctionalProperty),
+        irreflexive_properties=typed_properties(OWL.IrreflexiveProperty),
         singleton_nominals=singleton_nominals,
         has_key_axioms=has_key_axioms,
         explicit_sameas_pairs=sameas_pairs,

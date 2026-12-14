@@ -1,0 +1,11 @@
+@prefix ex: <http://example.org/irreflexive-distinctness#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:C a owl:Class .
+ex:Target a owl:Class ;
+  owl:equivalentClass [
+    a owl:Restriction ; owl:onProperty ex:r ;
+    owl:minQualifiedCardinality 2 ; owl:onClass ex:C
+  ] .
+ex:r a owl:ObjectProperty .
+ex:separates a owl:ObjectProperty, owl:IrreflexiveProperty .

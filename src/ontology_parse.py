@@ -2960,6 +2960,16 @@ def _load_fastkg_native_runtime_dataset(
             property_ids=schema_maps.reflexive_properties,
         )
         timings.native_abox_reflexive_elapsed_ms = (perf_counter() - t0) * 1000.0
+    # Every asserted edge of an irreflexive property certifies that its two
+    # endpoints cannot denote the same individual.  Record that consequence
+    # as native distinctness evidence before equality saturation; a self edge
+    # is deliberately not encoded as ``differentFrom(x, x)`` because it is an
+    # inconsistency, not a usable inequality fact.
+    irreflexive_pairs = tuple(sorted({
+        tuple(sorted((int(src), int(dst))))
+        for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst)
+        if int(prop) in set(schema_maps.irreflexive_properties) and int(src) != int(dst)
+    }))
     if materialize_atomic_domain_range or materialize_horn_safe_domain_range:
         t0 = perf_counter()
         if materialize_horn_safe_domain_range:
@@ -3021,7 +3031,7 @@ def _load_fastkg_native_runtime_dataset(
                 singleton_nominals=singleton_nominals,
                 has_key_axioms=has_key_axioms,
                 functional_object_property_ids=schema_maps.functional_properties,
-                all_different_pairs=schema_maps.all_different_pairs,
+                all_different_pairs=tuple(schema_maps.all_different_pairs) + irreflexive_pairs,
                 # The reference HasKey closure starts from asserted sameAs
                 # components as well.  Do the same whenever either identity
                 # rule is requested, even if the caller did not separately
@@ -3059,6 +3069,10 @@ def _load_fastkg_native_runtime_dataset(
         if schema_maps is not None
         else ()
     )
+    irreflexive_terms = [
+        (native_abox.mapping.node_terms[left], native_abox.mapping.node_terms[right])
+        for left, right in irreflexive_pairs
+    ]
     # ABox ``owl:differentFrom`` is equally valid certified-distinctness
     # evidence.  Keep it alongside schema ``AllDifferent`` pairs at the sole
     # KGraph lowering boundary so both the regular and signed cardinality
@@ -3075,7 +3089,11 @@ def _load_fastkg_native_runtime_dataset(
     )
     kg = native_abox_to_kgraph(
         native_abox,
-        different_from_pairs=tuple(all_different_terms) + tuple(asserted_different_terms),
+        different_from_pairs=(
+            tuple(all_different_terms)
+            + tuple(asserted_different_terms)
+            + tuple(irreflexive_terms)
+        ),
         preprocessing_timings=timings,
     )
     timings.kgraph_build_elapsed_ms = (perf_counter() - t0) * 1000.0
