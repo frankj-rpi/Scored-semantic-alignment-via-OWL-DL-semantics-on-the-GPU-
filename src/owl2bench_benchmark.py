@@ -351,6 +351,10 @@ def run_owl2bench_benchmark(
                 for target, members in engine_result.members_by_target.items()
                 for member in members
             ]
+            eligible = sum(isinstance(member, URIRef) for member, _target in konclude_pairs)
+            checked = min(eligible, 100)
+            cap_note = f" (capped from {eligible})" if checked != eligible else ""
+            print(f"Confirming {checked} engine-positive assertion(s) with Konclude{cap_note}...", flush=True)
             konclude_confirmation = run_konclude_assertion_confirmations(
                 ontology_graph,
                 konclude_pairs,

@@ -5493,12 +5493,15 @@ def run_oracle_comparison(
             )
         )
         _progress("Finished Konclude realization discovery.")
-        _progress("Confirming engine-positive assertions with Konclude...")
         konclude_pairs = [
             (member, target)
             for target, members in engine_result.members_by_target.items()
             for member in _sorted_terms(members)
         ]
+        eligible = sum(isinstance(member, URIRef) for member, _target in konclude_pairs)
+        checked = min(eligible, konclude_confirmation_limit) if konclude_confirmation_limit > 0 else eligible
+        cap_note = f" (capped from {eligible})" if checked != eligible else ""
+        _progress(f"Confirming {checked} engine-positive assertion(s) with Konclude{cap_note}...")
         konclude_confirmation = run_konclude_assertion_confirmations(
             ontology_graph,
             konclude_pairs,
