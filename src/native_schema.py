@@ -1132,6 +1132,7 @@ def compile_native_signed_boolean_expression_rules(
     nil_id = mapping.node_to_idx.get(RDF.nil)
     subclass_id, equivalent_id = prop_id(RDFS.subClassOf), prop_id(OWL.equivalentClass)
     disjoint_id, complement_id = prop_id(OWL.disjointWith), prop_id(OWL.complementOf)
+    disjoint_union_id = prop_id(OWL.disjointUnionOf)
     intersection_id, union_id = prop_id(OWL.intersectionOf), prop_id(OWL.unionOf)
     list_first = {
         src: dst for src, pairs in outgoing.items() for prop, dst in pairs if prop == first_id
@@ -1264,6 +1265,20 @@ def compile_native_signed_boolean_expression_rules(
                 left, right = compile_expr(src), compile_expr(dst)
                 add((NativeSignedExpressionLiteral(left, True),), NativeSignedExpressionLiteral(right, False), "disjoint")
                 add((NativeSignedExpressionLiteral(right, True),), NativeSignedExpressionLiteral(left, False), "disjoint")
+            elif predicate == disjoint_union_id:
+                # ``C disjointUnionOf (A ... B)`` entails pairwise
+                # disjointness of all listed members.  The signed program
+                # needs those direct P(A) -> N(B) consequences to route a
+                # named disjointness fact through a complement equivalence.
+                children = tuple(compile_expr(member) for member in rdf_list(dst))
+                for left in children:
+                    for right in children:
+                        if left != right:
+                            add(
+                                (NativeSignedExpressionLiteral(left, True),),
+                                NativeSignedExpressionLiteral(right, False),
+                                "disjoint-union",
+                            )
     return NativeSignedExpressionRuleSet(
         rules=tuple(sorted(rules, key=repr)),
         virtual_atom_ids=tuple(sorted(virtual_by_signature.values())),
