@@ -3020,6 +3020,7 @@ def _load_fastkg_native_runtime_dataset(
                 sameas_property_id=same_as_id,
                 singleton_nominals=singleton_nominals,
                 has_key_axioms=has_key_axioms,
+                functional_object_property_ids=schema_maps.functional_properties,
                 all_different_pairs=schema_maps.all_different_pairs,
                 # The reference HasKey closure starts from asserted sameAs
                 # components as well.  Do the same whenever either identity
@@ -3058,9 +3059,23 @@ def _load_fastkg_native_runtime_dataset(
         if schema_maps is not None
         else ()
     )
+    # ABox ``owl:differentFrom`` is equally valid certified-distinctness
+    # evidence.  Keep it alongside schema ``AllDifferent`` pairs at the sole
+    # KGraph lowering boundary so both the regular and signed cardinality
+    # kernels consume one device-resident index.
+    different_from_id = native_abox.mapping.prop_to_idx.get(OWL.differentFrom)
+    asserted_different_terms = (
+        [
+            (native_abox.mapping.node_terms[int(src)], native_abox.mapping.node_terms[int(dst)])
+            for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst)
+            if int(prop) == different_from_id
+        ]
+        if different_from_id is not None
+        else ()
+    )
     kg = native_abox_to_kgraph(
         native_abox,
-        different_from_pairs=all_different_terms,
+        different_from_pairs=tuple(all_different_terms) + tuple(asserted_different_terms),
         preprocessing_timings=timings,
     )
     timings.kgraph_build_elapsed_ms = (perf_counter() - t0) * 1000.0
@@ -7299,6 +7314,7 @@ def _materialize_native_abox_sameas_ids(
     sameas_property_id: int,
     singleton_nominals: Optional[Dict[int, int]] = None,
     has_key_axioms: Optional[Dict[int, tuple[int, ...]]] = None,
+    functional_object_property_ids: Sequence[int] = (),
     all_different_pairs: Sequence[tuple[int, int]] = (),
     materialize_explicit_sameas: bool = True,
     emit_equality_edges: bool = True,
@@ -7323,6 +7339,31 @@ def _materialize_native_abox_sameas_ids(
             left, right = find(int(src)), find(int(dst))
             if left != right:
                 parent[max(left, right)] = min(left, right)
+    # Functional object-property collisions are equality-generating facts.
+    # Preserve an explicitly certified-distinct collision for conflict
+    # reporting rather than collapsing it into one inconsistent node.
+    functional_props = {int(prop) for prop in functional_object_property_ids}
+    if functional_props:
+        blocked_pairs = {tuple(sorted((int(left), int(right)))) for left, right in all_different_pairs}
+        different_from = native_abox.mapping.prop_to_idx.get(OWL.differentFrom)
+        if different_from is not None:
+            blocked_pairs.update(
+                tuple(sorted((int(src), int(dst))))
+                for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst)
+                if int(prop) == different_from
+            )
+        literal_nodes = native_abox.literal_datatype_idx >= 0
+        values_by_subject_property: dict[tuple[int, int], list[int]] = {}
+        for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
+            if int(prop) not in functional_props or bool(literal_nodes[int(dst)]):
+                continue
+            values_by_subject_property.setdefault((find(int(src)), int(prop)), []).append(int(dst))
+        for values in values_by_subject_property.values():
+            representative = values[0]
+            for other in values[1:]:
+                left, right = find(representative), find(other)
+                if left != right and tuple(sorted((left, right))) not in blocked_pairs:
+                    parent[max(left, right)] = min(left, right)
     for src, cls in zip(native_abox.type_src, native_abox.type_cls):
         nominal = (singleton_nominals or {}).get(int(cls))
         if nominal is None:
@@ -9154,6 +9195,19 @@ def materialize_native_signed_boolean_expression_inferences(
         if head_atom is None or any(atom is None for atom, _positive in body):
             continue
         converted.append((tuple(body), (head_atom, rule.head.positive)))
+    restrictions = []
+    for spec in rule_set.restriction_specs:
+        restriction_atom = current_atom(spec.atom_id)
+        filler_atom = current_atom(spec.filler_atom_id)
+        if restriction_atom is None or filler_atom is None:
+            continue
+        prop_term = store_mapping.prop_terms[spec.prop_id]
+        prop_id = mapping.prop_to_idx.get(prop_term)
+        if prop_id is None:
+            continue
+        restrictions.append(
+            (restriction_atom, filler_atom, spec.filler_positive, prop_id, spec.minimum_cardinality)
+        )
     target_literals = {("named", class_id, polarity) for class_id in target_current_ids for polarity in (True, False)}
     reverse: dict[tuple, list[tuple]] = defaultdict(list)
     for body, head in converted:
@@ -9167,12 +9221,25 @@ def materialize_native_signed_boolean_expression_inferences(
         active.add(literal)
         for body, _head in reverse.get(literal, ()):
             pending.extend((atom[0], atom[1], polarity) for atom, polarity in body)
+        # Restriction evaluation is part of the dependency graph, too.  A
+        # positive existential needs its filler; a negative min-1/existential
+        # can establish negative filler membership along represented edges.
+        for restriction_atom, filler_atom, filler_positive, _prop, minimum in restrictions:
+            if literal == (restriction_atom[0], restriction_atom[1], True):
+                pending.append((filler_atom[0], filler_atom[1], filler_positive))
+            if minimum == 1 and literal == (filler_atom[0], filler_atom[1], not filler_positive):
+                pending.append((restriction_atom[0], restriction_atom[1], False))
     active_atoms = sorted({(kind, value) for kind, value, _polarity in active})
     columns = {atom: index for index, atom in enumerate(active_atoms)}
     rules = [
         (body, head) for body, head in converted
         if (head[0][0], head[0][1], head[1]) in active
         and all((atom[0], atom[1], polarity) in active for atom, polarity in body)
+    ]
+    restrictions = [
+        item for item in restrictions
+        if (item[0][0], item[0][1], True) in active
+        or (item[0][0], item[0][1], False) in active
     ]
     execution_device = torch.device(device)
     pos = torch.zeros(
@@ -9194,6 +9261,61 @@ def materialize_native_signed_boolean_expression_inferences(
             torch.tensor(negative_rows, dtype=torch.long, device=execution_device),
             torch.tensor(negative_columns, dtype=torch.long, device=execution_device),
         ] = True
+    edge_src = torch.tensor(dataset.native_abox.edge_src, dtype=torch.long, device=execution_device)
+    edge_prop = torch.tensor(dataset.native_abox.edge_prop, dtype=torch.long, device=execution_device)
+    edge_dst = torch.tensor(dataset.native_abox.edge_dst, dtype=torch.long, device=execution_device)
+    pair_codes = dataset.kg.different_from_pair_codes
+    if pair_codes is None:
+        pairs = dataset.kg.different_from_pairs or frozenset()
+        pair_codes = torch.tensor(
+            sorted(left * dataset.kg.num_nodes + right for left, right in pairs),
+            dtype=torch.long,
+            device=execution_device,
+        ) if pairs else torch.empty((0,), dtype=torch.long, device=execution_device)
+    else:
+        pair_codes = pair_codes.to(execution_device)
+    canonical_nodes = dataset.kg.sameas_canonical_node_idx
+    canonical_nodes = None if canonical_nodes is None else canonical_nodes.to(execution_device)
+
+    def certified_min_sources(
+        sources: torch.Tensor,
+        destinations: torch.Tensor,
+        qualifies: torch.Tensor,
+        minimum: int,
+    ) -> torch.Tensor:
+        """Return sources with ``minimum`` OWL-certified distinct witnesses.
+
+        This is the Boolean specialization of the strict cardinality DAG
+        kernel: distinct RDF names are insufficient unless the graph carries
+        an explicit differentFrom/AllDifferent certificate (or the caller has
+        explicitly enabled the UNA compatibility option).
+        """
+        if minimum <= 1:
+            return torch.unique(sources[qualifies])
+        if not dataset.kg.unique_name_assumption_for_cardinality and pair_codes.numel() == 0:
+            return torch.empty((0,), dtype=torch.long, device=execution_device)
+        candidates = canonical_nodes[destinations] if canonical_nodes is not None else destinations
+        selected = torch.full((dataset.kg.num_nodes, minimum), -1, dtype=torch.long, device=execution_device)
+        available = qualifies.clone()
+        for slot in range(minimum):
+            compatible = available.clone()
+            if not dataset.kg.unique_name_assumption_for_cardinality:
+                for earlier in range(slot):
+                    prior = selected[sources, earlier]
+                    left, right = torch.minimum(candidates, prior), torch.maximum(candidates, prior)
+                    codes = left * dataset.kg.num_nodes + right
+                    positions = torch.searchsorted(pair_codes, codes)
+                    certified = (prior >= 0) & (positions < pair_codes.numel())
+                    safe = positions.clamp(max=pair_codes.numel() - 1)
+                    certified &= pair_codes[safe] == codes
+                    compatible &= certified
+            candidate_rank = torch.where(compatible, candidates, torch.full_like(candidates, dataset.kg.num_nodes))
+            choice = torch.full((dataset.kg.num_nodes,), dataset.kg.num_nodes, dtype=torch.long, device=execution_device)
+            choice.scatter_reduce_(0, sources, candidate_rank, reduce="amin", include_self=True)
+            found = choice < dataset.kg.num_nodes
+            selected[found, slot] = choice[found]
+            available &= candidates != choice[sources]
+        return torch.nonzero(selected[:, minimum - 1] >= 0, as_tuple=False).flatten()
     changed = True
     while changed:
         changed = False
@@ -9206,6 +9328,37 @@ def materialize_native_signed_boolean_expression_inferences(
             if torch.any(mask & ~target[:, column]).item():
                 target[:, column] |= mask
                 changed = True
+        for restriction_atom, filler_atom, filler_positive, prop_id, minimum in restrictions:
+            restriction_col = columns.get(restriction_atom)
+            filler_col = columns.get(filler_atom)
+            if restriction_col is None or filler_col is None:
+                continue
+            mask = edge_prop == prop_id
+            if not torch.any(mask).item():
+                continue
+            sources, destinations = edge_src[mask], edge_dst[mask]
+            filler_plane = pos if filler_positive else neg
+            # A concrete r-successor in the filler establishes exists(r,
+            # filler) / >=1 r.filler.
+            witness_sources = certified_min_sources(
+                sources,
+                destinations,
+                filler_plane[destinations, filler_col],
+                minimum,
+            )
+            if witness_sources.numel() and torch.any(~pos[witness_sources, restriction_col]).item():
+                pos[witness_sources, restriction_col] = True
+                changed = True
+            # N(exists r.filler) is a universal negative constraint.  It is
+            # sound to push it to each *represented* r-successor, and this is
+            # precisely the useful forall-not behavior without a FORALL DAG
+            # node in the signed compiler.
+            if minimum == 1:
+                forbidden_destinations = destinations[neg[sources, restriction_col]]
+                target_plane = neg if filler_positive else pos
+                if forbidden_destinations.numel() and torch.any(~target_plane[forbidden_destinations, filler_col]).item():
+                    target_plane[forbidden_destinations, filler_col] = True
+                    changed = True
     # Reporting uses RDF terms and KGraph's host-resident type matrix.  Delay
     # the only device-to-host copy until the complete fixed point is known.
     pos_cpu, neg_cpu = pos.detach().cpu(), neg.detach().cpu()

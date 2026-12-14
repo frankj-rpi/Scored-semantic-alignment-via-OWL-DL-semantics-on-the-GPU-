@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/functional-object-equality#> .
+
+ex:x ex:r ex:y, ex:z .
+ex:y a ex:Tagged .

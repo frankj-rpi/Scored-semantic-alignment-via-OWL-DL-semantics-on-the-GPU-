@@ -29,6 +29,17 @@ and a `not exists`/`forall not` boundary.  The last two are intentional
 expected-incompleteness fixtures until the virtual signed-expression and
 restricted universal-duality stages are implemented.
 
+`toy_cardinality_sameas_boundary` is also the shared certified-cardinality
+regression: Bob has two `Pet` successors explicitly certified distinct and
+therefore satisfies the qualified lower bound; Alice's two names are joined by
+`sameAs` and must not.  It covers both the ordinary DAG evaluator and the
+fastkg signed lower-bound materializer; neither is permitted to infer
+distinctness from different RDF names alone.
+
+`toy_functional_object_equality` verifies native equality saturation from a
+functional object property: two fillers of one subject are merged, so a type
+assertion on either filler propagates to the other.
+
 `toy_konclude_min_cardinality_alldifferent.owl` is a self-contained external-
 oracle regression probe.  It entails `AtLeastThreeC(a)` solely from three
 `r.C` successors certified distinct by `owl:AllDifferent`; it is kept in

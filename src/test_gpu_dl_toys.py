@@ -187,6 +187,12 @@ TOY_CASES: tuple[ToyCase, ...] = (
         ),
     ),
     ToyCase(
+        name="toy_functional_object_equality",
+        schema="data/toys/toy_functional_object_equality_schema.ttl",
+        data="data/toys/toy_functional_object_equality_data.ttl",
+        target_class_specs=("http://example.org/functional-object-equality#Tagged",),
+    ),
+    ToyCase(
         name="toy_hobby_chain",
         schema="data/toys/toy_hobby_chain_schema.ttl",
         data="data/toys/toy_hobby_chain_data.ttl",

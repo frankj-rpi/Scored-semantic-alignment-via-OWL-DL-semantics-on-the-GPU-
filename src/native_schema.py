@@ -372,11 +372,29 @@ class NativeSignedExpressionRule:
 
 
 @dataclass(frozen=True)
+class NativeSignedRestrictionSpec:
+    """A primitive signed-program restriction atom.
+
+    ``filler_positive`` selects the P/N plane of ``filler_atom_id``.  The
+    signed compiler deliberately has no universal constructor: an
+    ``allValuesFrom`` expression is normalized to the negative polarity of an
+    existential atom with the negated filler.
+    """
+
+    atom_id: int
+    prop_id: int
+    filler_atom_id: int
+    filler_positive: bool
+    minimum_cardinality: int = 1
+
+
+@dataclass(frozen=True)
 class NativeSignedExpressionRuleSet:
     """Native signed Boolean program with virtual IDs above class vocabulary."""
 
     rules: tuple[NativeSignedExpressionRule, ...]
     virtual_atom_ids: tuple[int, ...]
+    restriction_specs: tuple[NativeSignedRestrictionSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -395,6 +413,7 @@ class NativeSchemaMaps:
     property_chains: dict[int, tuple[tuple[int, ...], ...]]
     transitive_properties: tuple[int, ...]
     reflexive_properties: tuple[int, ...]
+    functional_properties: tuple[int, ...]
     singleton_nominals: dict[int, int]
     has_key_axioms: dict[int, tuple[int, ...]]
     explicit_sameas_pairs: tuple[tuple[int, int], ...]
@@ -813,6 +832,7 @@ def build_native_schema_maps(
             property_chains={key: tuple(sorted(set(value))) for key, value in chains.items()},
             transitive_properties=typed_properties(OWL.TransitiveProperty),
             reflexive_properties=typed_properties(OWL.ReflexiveProperty),
+            functional_properties=typed_properties(OWL.FunctionalProperty),
             singleton_nominals=singleton_nominals,
             has_key_axioms=has_key_axioms,
             explicit_sameas_pairs=sameas_pairs,
@@ -1070,6 +1090,7 @@ def build_native_schema_maps(
         property_chains={key: tuple(sorted(set(value))) for key, value in chains.items()},
         transitive_properties=typed_properties(OWL.TransitiveProperty),
         reflexive_properties=typed_properties(OWL.ReflexiveProperty),
+        functional_properties=typed_properties(OWL.FunctionalProperty),
         singleton_nominals=singleton_nominals,
         has_key_axioms=has_key_axioms,
         explicit_sameas_pairs=sameas_pairs,
@@ -1134,6 +1155,11 @@ def compile_native_signed_boolean_expression_rules(
     disjoint_id, complement_id = prop_id(OWL.disjointWith), prop_id(OWL.complementOf)
     disjoint_union_id = prop_id(OWL.disjointUnionOf)
     intersection_id, union_id = prop_id(OWL.intersectionOf), prop_id(OWL.unionOf)
+    on_property_id = prop_id(OWL.onProperty)
+    some_values_id, all_values_id = prop_id(OWL.someValuesFrom), prop_id(OWL.allValuesFrom)
+    on_class_id = prop_id(OWL.onClass)
+    min_cardinality_id, min_qualified_id = prop_id(OWL.minCardinality), prop_id(OWL.minQualifiedCardinality)
+    max_cardinality_id, max_qualified_id = prop_id(OWL.maxCardinality), prop_id(OWL.maxQualifiedCardinality)
     list_first = {
         src: dst for src, pairs in outgoing.items() for prop, dst in pairs if prop == first_id
     }
@@ -1162,6 +1188,20 @@ def compile_native_signed_boolean_expression_rules(
             return None
         return class_id
 
+    def literal_int(node: int) -> int | None:
+        term = mapping.node_terms[node]
+        if not isinstance(term, Literal):
+            return None
+        try:
+            value = int(term.toPython())
+        except (TypeError, ValueError):
+            return None
+        return value if value >= 0 else None
+
+    def property_term_id(node: int) -> int | None:
+        """Translate an ``owl:onProperty`` object node to a property ID."""
+        return mapping.prop_to_idx.get(mapping.node_terms[node])
+
     signatures: dict[int, tuple] = {}
     def signature(node: int, stack: set[int] | None = None) -> tuple:
         named = named_class(node)
@@ -1186,6 +1226,29 @@ def compile_native_signed_boolean_expression_rules(
                         result = (label, tuple(signature(member, stack) for member in members))
                         break
             if result is None:
+                properties = values(node, on_property_id)
+                some_fillers = values(node, some_values_id)
+                all_fillers = values(node, all_values_id)
+                min_values = values(node, min_qualified_id) or values(node, min_cardinality_id)
+                max_values = values(node, max_qualified_id) or values(node, max_cardinality_id)
+                qualified_fillers = values(node, on_class_id)
+                filler = (
+                    some_fillers[0] if len(some_fillers) == 1 else
+                    all_fillers[0] if len(all_fillers) == 1 else
+                    qualified_fillers[0] if len(qualified_fillers) == 1 else None
+                )
+                prop = property_term_id(properties[0]) if len(properties) == 1 else None
+                if prop is not None and filler is not None and len(some_fillers) == 1:
+                    result = ("exists", prop, signature(filler, stack))
+                elif prop is not None and filler is not None and len(all_fillers) == 1:
+                    # A universal is represented by the negative literal of
+                    # exists(r, not filler), not by a FORALL atom.
+                    result = ("forall", prop, signature(filler, stack))
+                elif prop is not None and filler is not None and len(min_values) == 1 and (value := literal_int(min_values[0])) is not None:
+                    result = ("min", prop, value, signature(filler, stack))
+                elif prop is not None and filler is not None and len(max_values) == 1 and (value := literal_int(max_values[0])) is not None:
+                    result = ("max", prop, value, signature(filler, stack))
+            if result is None:
                 # Unsupported anonymous shapes are still stable atoms, but
                 # emit no Boolean rules until a supported constructor reaches
                 # them.  Node ID makes malformed/cyclic shapes unambiguous.
@@ -1196,16 +1259,76 @@ def compile_native_signed_boolean_expression_rules(
 
     virtual_by_signature: dict[tuple, int] = {}
     next_virtual = len(mapping.class_terms)
-    def atom(node: int) -> int:
+    def atom_for_signature(key: tuple) -> int:
         nonlocal next_virtual
-        named = named_class(node)
-        if named is not None:
-            return named
-        key = signature(node)
         if key not in virtual_by_signature:
             virtual_by_signature[key] = next_virtual
             next_virtual += 1
         return virtual_by_signature[key]
+
+    def atom(node: int) -> int:
+        named = named_class(node)
+        return named if named is not None else atom_for_signature(signature(node))
+
+    restriction_specs: dict[int, NativeSignedRestrictionSpec] = {}
+
+    def restriction_atom(
+        prop: int,
+        filler_node: int,
+        filler_positive: bool,
+        minimum_cardinality: int = 1,
+    ) -> int:
+        filler = literal(filler_node, filler_positive)
+        key = ("signed-min", prop, filler.atom_id, filler.positive, minimum_cardinality)
+        result = atom_for_signature(key)
+        restriction_specs[result] = NativeSignedRestrictionSpec(
+            atom_id=result,
+            prop_id=prop,
+            filler_atom_id=filler.atom_id,
+            filler_positive=filler.positive,
+            minimum_cardinality=minimum_cardinality,
+        )
+        return result
+
+    def literal(node: int, positive: bool = True) -> NativeSignedExpressionLiteral:
+        """Return the signed-NNF literal for one RDF class expression.
+
+        Universals and maxima are eliminated before rule generation.  Exact
+        cardinality intentionally remains opaque here: its conjunction of a
+        lower and upper bound needs a multi-literal expression lowering, not
+        a single signed atom.
+        """
+        complements = values(node, complement_id)
+        if len(complements) == 1:
+            return literal(complements[0], not positive)
+        properties = values(node, on_property_id)
+        some_fillers = values(node, some_values_id)
+        all_fillers = values(node, all_values_id)
+        min_values = values(node, min_qualified_id) or values(node, min_cardinality_id)
+        max_values = values(node, max_qualified_id) or values(node, max_cardinality_id)
+        qualified_fillers = values(node, on_class_id)
+        filler = (
+            some_fillers[0] if len(some_fillers) == 1 else
+            all_fillers[0] if len(all_fillers) == 1 else
+            qualified_fillers[0] if len(qualified_fillers) == 1 else None
+        )
+        if len(properties) == 1 and filler is not None:
+            prop = property_term_id(properties[0])
+            if prop is None:
+                return NativeSignedExpressionLiteral(atom(node), positive)
+            if len(some_fillers) == 1:
+                return NativeSignedExpressionLiteral(restriction_atom(prop, filler, True), positive)
+            if len(all_fillers) == 1:
+                # P(forall r.C) = N(exists r.N(C)); flip again for N(forall).
+                return NativeSignedExpressionLiteral(restriction_atom(prop, filler, False), not positive)
+            if len(min_values) == 1 and (minimum := literal_int(min_values[0])) is not None:
+                return NativeSignedExpressionLiteral(restriction_atom(prop, filler, True, minimum), positive)
+            if len(max_values) == 1 and (maximum := literal_int(max_values[0])) is not None:
+                # P(<= n r.C) = N(>= n+1 r.C), and conversely under N.
+                return NativeSignedExpressionLiteral(restriction_atom(prop, filler, True, maximum + 1), not positive)
+        result = atom(node)
+        compile_expr(node)
+        return NativeSignedExpressionLiteral(result, positive)
 
     rules: set[NativeSignedExpressionRule] = set()
     compiled: set[tuple] = set()
@@ -1231,40 +1354,40 @@ def compile_native_signed_boolean_expression_rules(
             heads = values(node, predicate)
             if len(heads) != 1:
                 continue
-            children = tuple(compile_expr(member) for member in rdf_list(heads[0]))
+            children = tuple(literal(member) for member in rdf_list(heads[0]))
             if not children:
                 continue
             if kind == "intersection":
-                add(tuple(NativeSignedExpressionLiteral(child, True) for child in children), NativeSignedExpressionLiteral(result, True), kind)
+                add(children, NativeSignedExpressionLiteral(result, True), kind)
                 for child in children:
-                    add((NativeSignedExpressionLiteral(result, True),), NativeSignedExpressionLiteral(child, True), kind)
-                    add((NativeSignedExpressionLiteral(child, False),), NativeSignedExpressionLiteral(result, False), kind)
+                    add((NativeSignedExpressionLiteral(result, True),), child, kind)
+                    add((NativeSignedExpressionLiteral(child.atom_id, not child.positive),), NativeSignedExpressionLiteral(result, False), kind)
             else:
                 for child in children:
-                    add((NativeSignedExpressionLiteral(child, True),), NativeSignedExpressionLiteral(result, True), kind)
-                    add((NativeSignedExpressionLiteral(result, False),), NativeSignedExpressionLiteral(child, False), kind)
-                add(tuple(NativeSignedExpressionLiteral(child, False) for child in children), NativeSignedExpressionLiteral(result, False), kind)
+                    add((child,), NativeSignedExpressionLiteral(result, True), kind)
+                    add((NativeSignedExpressionLiteral(result, False),), NativeSignedExpressionLiteral(child.atom_id, not child.positive), kind)
+                add(tuple(NativeSignedExpressionLiteral(child.atom_id, not child.positive) for child in children), NativeSignedExpressionLiteral(result, False), kind)
                 for child in children:
-                    add((NativeSignedExpressionLiteral(result, True),) + tuple(NativeSignedExpressionLiteral(other, False) for other in children if other != child), NativeSignedExpressionLiteral(child, True), kind)
+                    add((NativeSignedExpressionLiteral(result, True),) + tuple(NativeSignedExpressionLiteral(other.atom_id, not other.positive) for other in children if other != child), child, kind)
         return result
 
     for src, pairs in outgoing.items():
         for predicate, dst in pairs:
             if predicate not in {subclass_id, equivalent_id}:
                 continue
-            left, right = compile_expr(src), compile_expr(dst)
-            add((NativeSignedExpressionLiteral(left, True),), NativeSignedExpressionLiteral(right, True), "subclass")
-            add((NativeSignedExpressionLiteral(right, False),), NativeSignedExpressionLiteral(left, False), "contrapositive")
+            left, right = literal(src), literal(dst)
+            add((left,), right, "subclass")
+            add((NativeSignedExpressionLiteral(right.atom_id, not right.positive),), NativeSignedExpressionLiteral(left.atom_id, not left.positive), "contrapositive")
             if predicate == equivalent_id:
-                add((NativeSignedExpressionLiteral(right, True),), NativeSignedExpressionLiteral(left, True), "equivalent")
-                add((NativeSignedExpressionLiteral(left, False),), NativeSignedExpressionLiteral(right, False), "equivalent-contrapositive")
+                add((right,), left, "equivalent")
+                add((NativeSignedExpressionLiteral(left.atom_id, not left.positive),), NativeSignedExpressionLiteral(right.atom_id, not right.positive), "equivalent-contrapositive")
 
     for src, pairs in outgoing.items():
         for predicate, dst in pairs:
             if predicate == disjoint_id:
-                left, right = compile_expr(src), compile_expr(dst)
-                add((NativeSignedExpressionLiteral(left, True),), NativeSignedExpressionLiteral(right, False), "disjoint")
-                add((NativeSignedExpressionLiteral(right, True),), NativeSignedExpressionLiteral(left, False), "disjoint")
+                left, right = literal(src), literal(dst)
+                add((left,), NativeSignedExpressionLiteral(right.atom_id, not right.positive), "disjoint")
+                add((right,), NativeSignedExpressionLiteral(left.atom_id, not left.positive), "disjoint")
             elif predicate == disjoint_union_id:
                 # ``C disjointUnionOf (A ... B)`` entails pairwise
                 # disjointness of all listed members.  The signed program
@@ -1282,6 +1405,7 @@ def compile_native_signed_boolean_expression_rules(
     return NativeSignedExpressionRuleSet(
         rules=tuple(sorted(rules, key=repr)),
         virtual_atom_ids=tuple(sorted(virtual_by_signature.values())),
+        restriction_specs=tuple(sorted(restriction_specs.values(), key=repr)),
     )
 
 

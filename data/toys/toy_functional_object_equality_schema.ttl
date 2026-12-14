@@ -1,0 +1,5 @@
+@prefix ex: <http://example.org/functional-object-equality#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+ex:Tagged a owl:Class .
+ex:r a owl:ObjectProperty, owl:FunctionalProperty .
