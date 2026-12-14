@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<rdf:RDF
+    xmlns="http://example.org/konclude-min-cardinality#"
+    xml:base="http://example.org/konclude-min-cardinality"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema#">
+
+  <!-- A single positive consequence: a has three certified-distinct r.C fillers. -->
+  <owl:Ontology rdf:about="http://example.org/konclude-min-cardinality"/>
+
+  <owl:Class rdf:about="#C"/>
+  <owl:Class rdf:about="#AtLeastThreeC">
+    <owl:equivalentClass>
+      <owl:Restriction>
+        <owl:onProperty rdf:resource="#r"/>
+        <owl:minQualifiedCardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">3</owl:minQualifiedCardinality>
+        <owl:onClass rdf:resource="#C"/>
+      </owl:Restriction>
+    </owl:equivalentClass>
+  </owl:Class>
+  <owl:ObjectProperty rdf:about="#r"/>
+
+  <owl:NamedIndividual rdf:about="#a">
+    <r rdf:resource="#b"/>
+    <r rdf:resource="#c"/>
+    <r rdf:resource="#d"/>
+  </owl:NamedIndividual>
+  <owl:NamedIndividual rdf:about="#b"><rdf:type rdf:resource="#C"/></owl:NamedIndividual>
+  <owl:NamedIndividual rdf:about="#c"><rdf:type rdf:resource="#C"/></owl:NamedIndividual>
+  <owl:NamedIndividual rdf:about="#d"><rdf:type rdf:resource="#C"/></owl:NamedIndividual>
+
+  <owl:AllDifferent>
+    <owl:distinctMembers rdf:parseType="Collection">
+      <rdf:Description rdf:about="#b"/>
+      <rdf:Description rdf:about="#c"/>
+      <rdf:Description rdf:about="#d"/>
+    </owl:distinctMembers>
+  </owl:AllDifferent>
+</rdf:RDF>

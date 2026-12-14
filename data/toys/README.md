@@ -29,6 +29,13 @@ and a `not exists`/`forall not` boundary.  The last two are intentional
 expected-incompleteness fixtures until the virtual signed-expression and
 restricted universal-duality stages are implemented.
 
+`toy_konclude_min_cardinality_alldifferent.owl` is a self-contained external-
+oracle regression probe.  It entails `AtLeastThreeC(a)` solely from three
+`r.C` successors certified distinct by `owl:AllDifferent`; it is kept in
+RDF/XML for fastkg.
+`toy_konclude_min_cardinality_alldifferent.owl.xml` is its equivalent OWL 2
+XML serialization for Konclude's non-experimental parser.
+
 Two fixtures are intentionally harness-only:
 
 - `toy_schema_individual_closure_*` puts asserted individuals in the schema
