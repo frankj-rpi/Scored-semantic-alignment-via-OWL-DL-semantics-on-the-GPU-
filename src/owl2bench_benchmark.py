@@ -23,6 +23,8 @@ from .oracle_compare import (
     run_elk_queries,
     run_engine_queries,
     run_materialized_realization_queries,
+    run_konclude_assertion_confirmations,
+    run_konclude_realization_queries,
     run_owlready2_queries,
     run_owlrl_queries,
     validate_elk_backend,
@@ -123,6 +125,9 @@ def run_owl2bench_benchmark(
     verbose: bool = False,
 ) -> None:
     oracle_backends, oracle_realization_paths = resolve_oracle_sources(oracle_backends)
+    konclude_confirmation_requested = "konclude" in oracle_backends
+    if konclude_confirmation_requested:
+        oracle_backends = tuple(backend for backend in oracle_backends if backend != "konclude")
     konclude_file_paths: tuple[str, ...] = ()
     if "konclude-file" in oracle_backends:
         konclude_file_paths = resolve_konclude_file_oracle_paths(data_paths)
@@ -169,6 +174,8 @@ def run_owl2bench_benchmark(
     print(f"Data files: {len(data_paths)}")
     print(f"Requested target selector(s): {', '.join(target_class_specs)}")
     requested_oracles = [*oracle_backends]
+    if konclude_confirmation_requested:
+        requested_oracles.append("konclude (hybrid)")
     if konclude_file_paths:
         requested_oracles.append("konclude-file")
     if oracle_realization_paths:
@@ -329,6 +336,27 @@ def run_owl2bench_benchmark(
             else:
                 raise ValueError(f"Unsupported oracle backend: {backend}")
 
+        konclude_confirmation = None
+        if konclude_confirmation_requested:
+            oracle_results.append(
+                run_konclude_realization_queries(
+                    ontology_graph,
+                    resolution.resolved_targets,
+                    candidate_terms,
+                    owlapi_home=owlapi_home,
+                )
+            )
+            konclude_pairs = [
+                (member, target)
+                for target, members in engine_result.members_by_target.items()
+                for member in members
+            ]
+            konclude_confirmation = run_konclude_assertion_confirmations(
+                ontology_graph,
+                konclude_pairs,
+                owlapi_home=owlapi_home,
+            )
+
         expand_oracle_results_sameas_for_reporting(
             engine_result.dataset,
             oracle_results,
@@ -338,6 +366,14 @@ def run_owl2bench_benchmark(
         print(f"Engine threshold: {threshold}")
         print(f"Engine time: {_format_elapsed_seconds(engine_result.elapsed_ms)}")
         print(f"Total engine matches: {_count_total_matches(engine_result.members_by_target)}")
+        if konclude_confirmation is not None:
+            print(
+                "Konclude confirmation (bounded engine positives; not realization coverage): "
+                f"checked={konclude_confirmation.checked}, confirmed={konclude_confirmation.confirmed}, "
+                f"refuted={konclude_confirmation.refuted}, timed_out={konclude_confirmation.timed_out}, "
+                f"errors={konclude_confirmation.errors}, "
+                f"time={_format_elapsed_seconds(konclude_confirmation.elapsed_ms)}"
+            )
         if show_timing_breakdown:
             print(format_engine_timing_breakdown(engine_result))
 
@@ -361,12 +397,20 @@ def run_owl2bench_benchmark(
             engine_total = true_positives + engine_only
             recall = true_positives / oracle_total if oracle_total else 1.0
             precision = true_positives / engine_total if engine_total else 1.0
-            print(
-                f"{backend.backend}: time={_format_elapsed_seconds(backend.elapsed_ms)}, "
-                f"status={status}, target agreement={agreed}/{compared}, "
-                f"coverage tp={true_positives}, engine_only={engine_only}, oracle_only={oracle_only}, "
-                f"precision={precision:.4f}, recall={recall:.4f}"
-            )
+            if "incomplete lower bound" in backend.backend:
+                print(
+                    f"{backend.backend}: time={_format_elapsed_seconds(backend.elapsed_ms)}, "
+                    f"status={status}, target agreement={agreed}/{compared}, "
+                    f"discovery tp={true_positives}, engine_only={engine_only}, oracle_only={oracle_only} "
+                    "(not precision/recall)"
+                )
+            else:
+                print(
+                    f"{backend.backend}: time={_format_elapsed_seconds(backend.elapsed_ms)}, "
+                    f"status={status}, target agreement={agreed}/{compared}, "
+                    f"coverage tp={true_positives}, engine_only={engine_only}, oracle_only={oracle_only}, "
+                    f"precision={precision:.4f}, recall={recall:.4f}"
+                )
             if backend.error:
                 print(f"  error: {backend.error}")
 

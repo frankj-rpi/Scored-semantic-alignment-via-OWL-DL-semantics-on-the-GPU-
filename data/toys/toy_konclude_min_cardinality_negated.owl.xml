@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://example.org/konclude-min-cardinality-negated">
+  <Declaration><Class IRI="http://example.org/konclude-min-cardinality#C"/></Declaration>
+  <Declaration><Class IRI="http://example.org/konclude-min-cardinality#AtLeastThreeC"/></Declaration>
+  <Declaration><ObjectProperty IRI="http://example.org/konclude-min-cardinality#r"/></Declaration>
+  <Declaration><NamedIndividual IRI="http://example.org/konclude-min-cardinality#a"/></Declaration>
+  <Declaration><NamedIndividual IRI="http://example.org/konclude-min-cardinality#b"/></Declaration>
+  <Declaration><NamedIndividual IRI="http://example.org/konclude-min-cardinality#c"/></Declaration>
+  <Declaration><NamedIndividual IRI="http://example.org/konclude-min-cardinality#d"/></Declaration>
+  <EquivalentClasses><Class IRI="http://example.org/konclude-min-cardinality#AtLeastThreeC"/><ObjectMinCardinality cardinality="3"><ObjectProperty IRI="http://example.org/konclude-min-cardinality#r"/><Class IRI="http://example.org/konclude-min-cardinality#C"/></ObjectMinCardinality></EquivalentClasses>
+  <ClassAssertion><Class IRI="http://example.org/konclude-min-cardinality#C"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#b"/></ClassAssertion>
+  <ClassAssertion><Class IRI="http://example.org/konclude-min-cardinality#C"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#c"/></ClassAssertion>
+  <ClassAssertion><Class IRI="http://example.org/konclude-min-cardinality#C"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#d"/></ClassAssertion>
+  <ObjectPropertyAssertion><ObjectProperty IRI="http://example.org/konclude-min-cardinality#r"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#a"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#b"/></ObjectPropertyAssertion>
+  <ObjectPropertyAssertion><ObjectProperty IRI="http://example.org/konclude-min-cardinality#r"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#a"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#c"/></ObjectPropertyAssertion>
+  <ObjectPropertyAssertion><ObjectProperty IRI="http://example.org/konclude-min-cardinality#r"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#a"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#d"/></ObjectPropertyAssertion>
+  <DifferentIndividuals><NamedIndividual IRI="http://example.org/konclude-min-cardinality#b"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#c"/><NamedIndividual IRI="http://example.org/konclude-min-cardinality#d"/></DifferentIndividuals>
+  <ClassAssertion><ObjectComplementOf><Class IRI="http://example.org/konclude-min-cardinality#AtLeastThreeC"/></ObjectComplementOf><NamedIndividual IRI="http://example.org/konclude-min-cardinality#a"/></ClassAssertion>
+</Ontology>

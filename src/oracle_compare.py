@@ -83,7 +83,7 @@ DEFAULT_OWLAPI_HOME = Path(__file__).resolve().parents[1] / "comparison" / "owla
 
 
 ORACLE_NS = Namespace("urn:dag-oracle:")
-KNOWN_ORACLE_BACKENDS = frozenset({"owlrl", "owlready2", "elk", "openllet"})
+KNOWN_ORACLE_BACKENDS = frozenset({"owlrl", "owlready2", "elk", "openllet", "konclude"})
 KONCLUDE_FILE_ORACLE = "konclude-file"
 KNOWN_ORACLE_SOURCES = KNOWN_ORACLE_BACKENDS | {KONCLUDE_FILE_ORACLE}
 
@@ -142,6 +142,22 @@ def resolve_konclude_file_oracle_paths(data_paths: Sequence[str]) -> tuple[str, 
             "konclude-file requires existing realization file(s): " + ", ".join(missing)
         )
     return resolved
+
+
+def resolve_konclude_command(command: Optional[str] = None) -> Path:
+    """Locate the bundled Konclude executable or an explicit override."""
+    configured = command or os.environ.get("KONCLUDE_COMMAND")
+    candidate = (
+        Path(configured)
+        if configured
+        else Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / "Konclude.exe"
+    )
+    if not candidate.is_file():
+        raise FileNotFoundError(
+            "Konclude confirmation requires its executable. Expected "
+            f"{candidate}; use --konclude-command or KONCLUDE_COMMAND to override."
+        )
+    return candidate
 
 
 def _owl_xml_class_assertions(path: str | Path) -> Optional[Set[tuple[URIRef, URIRef]]]:
@@ -239,6 +255,21 @@ class AssertionEntailmentCheckResult:
     setup_elapsed_ms: float = 0.0
     postprocess_elapsed_ms: float = 0.0
     per_assertion_entailed: Optional[Dict[str, bool]] = None
+    status: str = "ok"
+    error: Optional[str] = None
+
+
+@dataclass
+class KoncludeConfirmationResult:
+    """Pointwise confirmation, not a completeness/realization result."""
+
+    elapsed_ms: float
+    checked: int = 0
+    confirmed: int = 0
+    refuted: int = 0
+    timed_out: int = 0
+    errors: int = 0
+    confirmed_pairs: Set[Tuple[Identifier, URIRef]] = None  # populated on success
     status: str = "ok"
     error: Optional[str] = None
 
@@ -4277,6 +4308,136 @@ def _compile_owlapi_helper(
     return build_dir
 
 
+def run_konclude_assertion_confirmations(
+    ontology_graph: Graph,
+    assertion_pairs: Sequence[Tuple[Identifier, URIRef]],
+    *,
+    owlapi_home: Optional[str] = None,
+    konclude_command: Optional[str] = None,
+    java_command: str = "java",
+    javac_command: str = "javac",
+    timeout_seconds: float = 30.0,
+    max_assertions: int = 100,
+) -> KoncludeConfirmationResult:
+    """Confirm selected ``C(a)`` claims via ``O ∪ {a : not C}`` consistency.
+
+    Konclude's realization and GetInstances results are known incomplete for
+    qualified minimum cardinalities, so this intentionally never claims to
+    enumerate an oracle extension.
+    """
+    started = perf_counter()
+    selected = [(node, target) for node, target in assertion_pairs if isinstance(node, URIRef)]
+    if max_assertions > 0:
+        selected = selected[:max_assertions]
+    if not selected:
+        return KoncludeConfirmationResult(elapsed_ms=0.0, confirmed_pairs=set())
+    try:
+        classpath = _resolve_elk_classpath(elk_classpath=None, elk_jar=None, owlapi_home=owlapi_home)
+        if not classpath:
+            raise RuntimeError("No OWLAPI classpath could be resolved for OWL 2 XML export.")
+        executable = resolve_konclude_command(konclude_command)
+        root = Path.cwd() / ".tmp" / "konclude-confirm"
+        root.mkdir(parents=True, exist_ok=True)
+        temp_root = root / f"run-{uuid.uuid4().hex}"
+        temp_root.mkdir()
+        try:
+            source = temp_root / "ontology.rdf"
+            rendered = ontology_graph.serialize(format="xml")
+            source.write_bytes(rendered if isinstance(rendered, bytes) else rendered.encode("utf-8"))
+            checks = temp_root / "checks.tsv"
+            checks.write_text("".join(f"{i}\t{node}\t{target}\n" for i, (node, target) in enumerate(selected)), encoding="utf-8")
+            generated = temp_root / "checks"
+            helper_dir = _compile_owlapi_helper(classpath=classpath, javac_command=javac_command)
+            subprocess.run(
+                [java_command, "-cp", os.pathsep.join([str(helper_dir), classpath]),
+                 "OwlapiOracleRunner", "--export-negated-checks", str(source), str(generated), str(checks)],
+                check=True, capture_output=True, text=True,
+            )
+            confirmed: Set[Tuple[Identifier, URIRef]] = set()
+            refuted = timed_out = errors = 0
+            for index, pair in enumerate(selected):
+                output = temp_root / f"check-{index}.txt"
+                try:
+                    subprocess.run(
+                        [str(executable), "consistency", "-i", str(generated / f"check-{index}.owl.xml"), "-o", str(output)],
+                        check=True, capture_output=True, text=True, timeout=timeout_seconds,
+                    )
+                    # Konclude writes `false` for an inconsistent ontology:
+                    # precisely the condition establishing O entails C(a).
+                    answer = output.read_text(encoding="utf-8", errors="replace").strip().lower()
+                    if answer == "false":
+                        confirmed.add(pair)
+                    elif answer == "true":
+                        refuted += 1
+                    else:
+                        errors += 1
+                except subprocess.TimeoutExpired:
+                    timed_out += 1
+                except Exception:
+                    errors += 1
+            return KoncludeConfirmationResult(
+                elapsed_ms=(perf_counter() - started) * 1000.0,
+                checked=len(selected), confirmed=len(confirmed), refuted=refuted,
+                timed_out=timed_out, errors=errors, confirmed_pairs=confirmed,
+                status="ok" if not errors else "partial",
+            )
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+    except Exception as exc:
+        return KoncludeConfirmationResult(
+            elapsed_ms=(perf_counter() - started) * 1000.0, status="error",
+            error=str(exc), confirmed_pairs=set(),
+        )
+
+
+def run_konclude_realization_queries(
+    ontology_graph: Graph,
+    target_classes: Sequence[URIRef],
+    candidate_terms: Set[Identifier],
+    *,
+    owlapi_home: Optional[str] = None,
+    konclude_command: Optional[str] = None,
+    timeout_seconds: float = 300.0,
+) -> BackendQueryResult:
+    """Run Konclude realization as an explicitly incomplete discovery oracle."""
+    started = perf_counter()
+    try:
+        classpath = _resolve_elk_classpath(elk_classpath=None, elk_jar=None, owlapi_home=owlapi_home)
+        if not classpath:
+            raise RuntimeError("No OWLAPI classpath could be resolved for OWL 2 XML export.")
+        executable = resolve_konclude_command(konclude_command)
+        root = Path.cwd() / ".tmp" / "konclude-realization"
+        root.mkdir(parents=True, exist_ok=True)
+        temp_root = root / f"run-{uuid.uuid4().hex}"
+        temp_root.mkdir()
+        try:
+            source, ontology, realization = temp_root / "ontology.rdf", temp_root / "ontology.owl.xml", temp_root / "realization.owl.xml"
+            rendered = ontology_graph.serialize(format="xml")
+            source.write_bytes(rendered if isinstance(rendered, bytes) else rendered.encode("utf-8"))
+            helper_dir = _compile_owlapi_helper(classpath=classpath)
+            subprocess.run(
+                ["java", "-cp", os.pathsep.join([str(helper_dir), classpath]), "OwlapiOracleRunner",
+                 "--export-owlxml", str(source), str(ontology)],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run(
+                [str(executable), "realisation", "-i", str(ontology), "-o", str(realization)],
+                check=True, capture_output=True, text=True, timeout=timeout_seconds,
+            )
+            result = run_materialized_realization_queries(
+                [realization], target_classes=target_classes, candidate_terms=candidate_terms,
+                backend_name="konclude-realization (incomplete lower bound)",
+            )
+            result.elapsed_ms = (perf_counter() - started) * 1000.0
+            return result
+        finally:
+            shutil.rmtree(temp_root, ignore_errors=True)
+    except subprocess.TimeoutExpired:
+        return BackendQueryResult("konclude-realization (incomplete lower bound)", (perf_counter() - started) * 1000.0, {target: set() for target in target_classes}, status="timeout", error=f"Timed out after {timeout_seconds} seconds.")
+    except Exception as exc:
+        return BackendQueryResult("konclude-realization (incomplete lower bound)", (perf_counter() - started) * 1000.0, {target: set() for target in target_classes}, status="error", error=str(exc))
+
+
 def validate_elk_backend(
     *,
     elk_classpath: Optional[str] = None,
@@ -5049,6 +5210,9 @@ def run_oracle_comparison(
     oracle_backends: Sequence[str] = (),
     owlready2_reasoner: str = "hermit",
     owlapi_home: Optional[str] = None,
+    konclude_command: Optional[str] = None,
+    konclude_confirmation_limit: int = 100,
+    konclude_timeout_seconds: float = 30.0,
     elk_classpath: Optional[str] = None,
     elk_jar: Optional[str] = None,
     elk_java_command: str = "java",
@@ -5070,6 +5234,9 @@ def run_oracle_comparison(
         print(message, flush=True)
 
     oracle_backends, oracle_realization_paths = resolve_oracle_sources(oracle_backends)
+    konclude_confirmation_requested = "konclude" in oracle_backends
+    if konclude_confirmation_requested:
+        oracle_backends = tuple(backend for backend in oracle_backends if backend != "konclude")
     konclude_file_paths: tuple[str, ...] = ()
     if KONCLUDE_FILE_ORACLE in oracle_backends:
         konclude_file_paths = resolve_konclude_file_oracle_paths(data_paths)
@@ -5313,6 +5480,34 @@ def run_oracle_comparison(
             raise ValueError(f"Unsupported oracle backend: {backend}")
         _progress(f"Finished oracle backend: {backend}.")
 
+    konclude_confirmation: Optional[KoncludeConfirmationResult] = None
+    if konclude_confirmation_requested:
+        _progress("Running Konclude realization discovery...")
+        oracle_results.append(
+            run_konclude_realization_queries(
+                ontology_graph,
+                target_terms,
+                candidate_terms,
+                owlapi_home=owlapi_home,
+                konclude_command=konclude_command,
+            )
+        )
+        _progress("Finished Konclude realization discovery.")
+        _progress("Confirming engine-positive assertions with Konclude...")
+        konclude_pairs = [
+            (member, target)
+            for target, members in engine_result.members_by_target.items()
+            for member in _sorted_terms(members)
+        ]
+        konclude_confirmation = run_konclude_assertion_confirmations(
+            ontology_graph,
+            konclude_pairs,
+            konclude_command=konclude_command,
+            timeout_seconds=konclude_timeout_seconds,
+            max_assertions=konclude_confirmation_limit,
+        )
+        _progress("Finished Konclude confirmation.")
+
     expand_oracle_results_sameas_for_reporting(
         engine_result.dataset,
         oracle_results,
@@ -5324,6 +5519,17 @@ def run_oracle_comparison(
     if "elk" in oracle_backends:
         print(f"ELK preflight time: {_format_elapsed_seconds(elk_preflight_elapsed_ms)}")
     print(f"Target resolution time: {_format_elapsed_seconds(resolution_elapsed_ms)}")
+    if konclude_confirmation is not None:
+        if konclude_confirmation.status == "error":
+            print(f"Konclude confirmation: error: {konclude_confirmation.error}")
+        else:
+            print(
+                "Konclude confirmation (bounded engine positives; not realization coverage): "
+                f"checked={konclude_confirmation.checked}, confirmed={konclude_confirmation.confirmed}, "
+                f"refuted={konclude_confirmation.refuted}, timed_out={konclude_confirmation.timed_out}, "
+                f"errors={konclude_confirmation.errors}, "
+                f"time={_format_elapsed_seconds(konclude_confirmation.elapsed_ms)}"
+            )
     if show_timing_breakdown:
         print(f"Oracle query graph build time: {_format_elapsed_seconds(query_graph_elapsed_ms)}")
     print_comparison_report(

@@ -14,6 +14,7 @@ import org.semanticweb.elk.owlapi.ElkReasonerFactory;
 import org.semanticweb.owlapi.model.ClassExpressionType;
 import org.semanticweb.owlapi.model.OWLClassAssertionAxiom;
 import org.semanticweb.owlapi.apibinding.OWLManager;
+import org.semanticweb.owlapi.formats.OWLXMLDocumentFormat;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLClass;
 import org.semanticweb.owlapi.model.OWLClassExpression;
@@ -112,12 +113,24 @@ public final class OwlapiOracleRunner {
             return;
         }
 
+        if (args.length == 4 && "--export-negated-checks".equals(args[0])) {
+            exportNegatedCheckOntologies(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            return;
+        }
+
+        if (args.length == 3 && "--export-owlxml".equals(args[0])) {
+            exportOwlXml(Path.of(args[1]), Path.of(args[2]));
+            return;
+        }
+
         if (args.length != 4) {
             System.err.println(
                 "Usage: OwlapiOracleRunner <reasoner> <ontology.owl> <targets.tsv> <candidates.txt>\n"
                 + "   or: OwlapiOracleRunner --check-assertions <reasoner> <ontology.owl> <checks.tsv>\n"
                 + "   or: OwlapiOracleRunner --check-entailments <reasoner> <ontology.owl> <checks.tsv>\n"
-                + "   or: OwlapiOracleRunner --check-assertion-batch <reasoner> <ontology.owl> <checks.tsv>"
+                + "   or: OwlapiOracleRunner --check-assertion-batch <reasoner> <ontology.owl> <checks.tsv>\n"
+                + "   or: OwlapiOracleRunner --export-negated-checks <ontology.rdf> <output-dir> <checks.tsv>\n"
+                + "   or: OwlapiOracleRunner --export-owlxml <ontology.rdf> <output.owl.xml>"
             );
             System.exit(2);
         }
@@ -222,6 +235,38 @@ public final class OwlapiOracleRunner {
         OWLNamedIndividual individual = dataFactory.getOWLNamedIndividual(IRI.create(check.individualIri));
         OWLClass targetClass = dataFactory.getOWLClass(IRI.create(check.classIri));
         return dataFactory.getOWLClassAssertionAxiom(targetClass, individual);
+    }
+
+    private static void exportNegatedCheckOntologies(
+        Path ontologyPath,
+        Path outputDirectory,
+        Path checksPath
+    ) throws Exception {
+        Files.createDirectories(outputDirectory);
+        OWLOntologyManager sourceManager = OWLManager.createOWLOntologyManager();
+        OWLOntology source = sourceManager.loadOntologyFromOntologyDocument(new File(ontologyPath.toString()));
+        Set<OWLAxiom> baseAxioms = new LinkedHashSet<>(source.getAxioms());
+        List<AssertionCheck> checks = loadAssertionChecks(checksPath);
+        for (AssertionCheck check : checks) {
+            OWLOntologyManager manager = OWLManager.createOWLOntologyManager();
+            OWLOntology ontology = manager.createOntology(baseAxioms);
+            OWLDataFactory dataFactory = manager.getOWLDataFactory();
+            OWLNamedIndividual individual = dataFactory.getOWLNamedIndividual(IRI.create(check.individualIri));
+            OWLClass targetClass = dataFactory.getOWLClass(IRI.create(check.classIri));
+            OWLClassAssertionAxiom negated = dataFactory.getOWLClassAssertionAxiom(
+                dataFactory.getOWLObjectComplementOf(targetClass), individual
+            );
+            manager.addAxiom(ontology, negated);
+            Path output = outputDirectory.resolve("check-" + check.id + ".owl.xml");
+            manager.saveOntology(ontology, new OWLXMLDocumentFormat(), IRI.create(output.toUri()));
+            System.out.println("CHECK_FILE\t" + check.id + "\t" + output);
+        }
+    }
+
+    private static void exportOwlXml(Path ontologyPath, Path outputPath) throws Exception {
+        OWLOntologyManager manager = OWLManager.createOWLOntologyManager();
+        OWLOntology ontology = manager.loadOntologyFromOntologyDocument(new File(ontologyPath.toString()));
+        manager.saveOntology(ontology, new OWLXMLDocumentFormat(), IRI.create(outputPath.toUri()));
     }
 
     private static boolean isConsistentWithAssertions(

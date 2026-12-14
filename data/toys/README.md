@@ -35,6 +35,11 @@ oracle regression probe.  It entails `AtLeastThreeC(a)` solely from three
 RDF/XML for fastkg.
 `toy_konclude_min_cardinality_alldifferent.owl.xml` is its equivalent OWL 2
 XML serialization for Konclude's non-experimental parser.
+The accompanying `*_getinstances_request.xml` asks Konclude's OWLlink API for
+the entailed instances, while `*_negated.owl.xml` converts that expected
+entailment into a consistency check. The `*_no_distinct_negated.owl.xml`
+control stays consistent, documenting why the cardinality kernel must not
+assume unique names.
 
 Two fixtures are intentionally harness-only:
 
