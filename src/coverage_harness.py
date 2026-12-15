@@ -226,6 +226,7 @@ def run_coverage_harness(
     materialize_hierarchy: Optional[bool] = None,
     augment_property_domain_range: Optional[bool] = None,
     owlready2_reasoner: str = "hermit",
+    oracle_reasoner: str = "openllet",
     timeout_seconds: float = 30.0,
     max_examples_per_bucket: int = 3,
     owlapi_home: Optional[str] = None,
@@ -237,13 +238,16 @@ def run_coverage_harness(
     if data_loader not in {"rdflib", "fastkg", "both"}:
         raise ValueError("data_loader must be one of: rdflib, fastkg, both.")
     normalized_profile = normalize_engine_profile_name(engine_profile)
+    oracle_reasoner = oracle_reasoner.strip().lower()
+    if oracle_reasoner not in {"openllet", "hermit"}:
+        raise ValueError("oracle_reasoner must be openllet or hermit.")
     ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
-        reasoner_name="openllet",
+        reasoner_name=oracle_reasoner,
         owlapi_home=owlapi_home,
     )
     if not ok:
         raise RuntimeError(
-            "Openllet preflight failed before coverage harness execution: "
+            f"{oracle_reasoner} preflight failed before coverage harness execution: "
             + error_text
         )
     profile_options = apply_engine_profile(
@@ -310,24 +314,24 @@ def run_coverage_harness(
             continue
 
         # Owlready2/HermiT is a fast generation filter, but it can omit OWL 2
-        # negative-property assertion semantics.  The coverage oracle itself
-        # is Openllet, so certify the base ontology with that same reasoner
+        # negative-property assertion semantics.  Certify the base ontology
+        # with the selected coverage oracle before asking it entailment questions.
         # before asking it any entailment questions.  Without this gate, an
-        # inconsistent generated ontology makes Openllet reject the entire
+        # inconsistent generated ontology can make a reasoner reject the entire
         # case during `precomputeInferences`, turning a generation flaw into
         # an opaque oracle error.
         base_oracle_consistency = run_owlapi_reasoner_assertion_consistency_checks(
             merged_graph,
             (),
-            backend_name="openllet",
-            reasoner_name="openllet",
+            backend_name=oracle_reasoner,
+            reasoner_name=oracle_reasoner,
             owlapi_home=owlapi_home,
             timeout_seconds=timeout_seconds,
             batch_mode=True,
         )
         oracle_elapsed_ms += base_oracle_consistency.elapsed_ms
         if base_oracle_consistency.status != "ok":
-            # Some Openllet versions surface a base inconsistency as an
+            # Some reasoner versions surface a base inconsistency as an
             # exception instead of returning `isConsistent() == false`.
             # It is still an ordinary rejected generated case, not an oracle
             # infrastructure failure.
@@ -430,7 +434,7 @@ def run_coverage_harness(
         ontology_graph = aggregate_rdflib_graphs((case.schema_graph, case.data_graph))
         candidate_terms = _collect_candidate_terms(case.data_graph)
         oracle_t0 = perf_counter()
-        oracle_backend_name = "openllet"
+        oracle_backend_name = oracle_reasoner
         oracle_result_members_by_target: Dict[URIRef, Set[Identifier]]
         oracle_status = "ok"
         oracle_error: Optional[str] = None
@@ -447,8 +451,8 @@ def run_coverage_harness(
             entailment_result = run_owlapi_reasoner_assertion_entailment_checks(
                 ontology_graph,
                 assertion_pairs,
-                backend_name="openllet",
-                reasoner_name="openllet",
+                backend_name=oracle_reasoner,
+                reasoner_name=oracle_reasoner,
                 owlapi_home=owlapi_home,
                 timeout_seconds=timeout_seconds,
             )
@@ -478,8 +482,8 @@ def run_coverage_harness(
                     query_graph=query_graph,
                     query_class_by_target={target_term: query_class},
                     candidate_terms=candidate_terms,
-                    backend_name="openllet",
-                    reasoner_name="openllet",
+                    backend_name=oracle_reasoner,
+                    reasoner_name=oracle_reasoner,
                     owlapi_home=owlapi_home,
                     timeout_seconds=timeout_seconds,
                 )
@@ -534,8 +538,8 @@ def run_coverage_harness(
             consistency_result = run_owlapi_reasoner_assertion_consistency_checks(
                 ontology_graph,
                 sorted(engine_pairs, key=lambda item: (str(item[1]), str(item[0]))),
-                backend_name="openllet",
-                reasoner_name="openllet",
+                backend_name=oracle_reasoner,
+                reasoner_name=oracle_reasoner,
                 owlapi_home=owlapi_home,
                 timeout_seconds=timeout_seconds,
                 batch_mode=False,
@@ -573,8 +577,8 @@ def run_coverage_harness(
             consistency_result = run_owlapi_reasoner_assertion_consistency_checks(
                 ontology_graph,
                 sorted(engine_pairs, key=lambda item: (str(item[1]), str(item[0]))),
-                backend_name="openllet",
-                reasoner_name="openllet",
+                backend_name=oracle_reasoner,
+                reasoner_name=oracle_reasoner,
                 owlapi_home=owlapi_home,
                 timeout_seconds=timeout_seconds,
                 batch_mode=True,
@@ -720,7 +724,7 @@ def run_coverage_harness(
         oracle_error_cases=oracle_error_cases,
         engine_mode=engine_mode,
         engine_profile=normalized_profile,
-        oracle_backend="openllet",
+        oracle_backend=oracle_reasoner,
         timeout_seconds=timeout_seconds,
         total_engine_pairs=total_engine_pairs,
         total_oracle_pairs=total_oracle_pairs,
@@ -742,6 +746,7 @@ def run_coverage_harness(
             "engine_mode": engine_mode,
             "engine_profile": normalized_profile,
             "data_loader": data_loader,
+            "oracle_reasoner": oracle_reasoner,
             "materialize_hierarchy": materialize_hierarchy,
             "augment_property_domain_range": augment_property_domain_range,
             "owlready2_reasoner": owlready2_reasoner,
@@ -827,7 +832,7 @@ def format_coverage_summary(summary: CoverageSummary) -> str:
     lines.append(f"  - Random case generation: {summary.generation_elapsed_ms:.3f} ms")
     lines.append(f"  - Base consistency filtering: {summary.base_consistency_check_elapsed_ms:.3f} ms")
     lines.append(f"  - Engine runs: {summary.engine_elapsed_ms:.3f} ms")
-    lines.append(f"  - Openllet runs: {summary.oracle_elapsed_ms:.3f} ms")
+    lines.append(f"  - {summary.oracle_backend} runs: {summary.oracle_elapsed_ms:.3f} ms")
     lines.append("")
     lines.append("Coverage buckets by construct set:")
     exercised_buckets = {
@@ -963,7 +968,7 @@ def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Generate small random OWL-like cases and compare engine outputs "
-            "against Openllet coverage on novel (node, target) pairs."
+            "against a selectable OWLAPI reasoner on novel (node, target) pairs."
         )
     )
     parser.add_argument("--num-cases", type=int, default=10)
@@ -1037,13 +1042,19 @@ def _parse_args() -> argparse.Namespace:
         "--data-loader",
         choices=("rdflib", "fastkg", "both"),
         default="rdflib",
-        help="Generated-case parser route; `both` checks fastkg member parity before Openllet coverage.",
+        help="Generated-case parser route; `both` checks fastkg member parity before oracle coverage.",
     )
     parser.add_argument("--threshold", type=float, default=0.999)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
     parser.add_argument("--max-examples-per-bucket", type=int, default=3)
     parser.add_argument("--owlapi-home", default=str(DEFAULT_OWLAPI_HOME))
+    parser.add_argument(
+        "--oracle-reasoner",
+        choices=["openllet", "hermit"],
+        default="openllet",
+        help="Direct OWLAPI oracle used for realization and consistency checks.",
+    )
     parser.add_argument("--owlready2-reasoner", choices=["hermit", "pellet"], default="hermit")
     parser.add_argument("--no-save-cases", action="store_true")
     parser.add_argument(
@@ -1084,6 +1095,7 @@ def main() -> None:
         threshold=args.threshold,
         device=args.device,
         owlready2_reasoner=args.owlready2_reasoner,
+        oracle_reasoner=args.oracle_reasoner,
         timeout_seconds=args.timeout_seconds,
         max_examples_per_bucket=args.max_examples_per_bucket,
         owlapi_home=args.owlapi_home,

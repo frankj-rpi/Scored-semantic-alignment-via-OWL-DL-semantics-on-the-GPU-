@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Dict, List, Optional, Sequence, Set
+from typing import Callable, Dict, List, Optional, Sequence, Set
 
 import torch
 from rdflib import Graph, Literal, URIRef
@@ -31,7 +31,10 @@ from .oracle_compare import (
     resolve_target_classes,
     run_elk_queries,
     run_engine_queries,
+    run_konclude_assertion_confirmations,
+    run_konclude_realization_queries,
     run_owlapi_reasoner_queries,
+    resolve_konclude_command,
     validate_elk_backend,
     validate_owlapi_reasoner_backend,
 )
@@ -132,6 +135,77 @@ def _count_new_type_pairs(
     return total
 
 
+def _new_type_pairs(
+    members_by_target: Dict[URIRef, Set[Identifier]],
+    asserted_pairs: Set[tuple[Identifier, URIRef]],
+) -> Set[tuple[Identifier, URIRef]]:
+    """Return non-asserted named-instance type facts for the selected targets."""
+    return {
+        (member, target_term)
+        for target_term, members in members_by_target.items()
+        for member in members
+        if (member, target_term) not in asserted_pairs
+    }
+
+
+def _select_konclude_confirmation_pairs(
+    assertion_pairs: Set[tuple[Identifier, URIRef]],
+    *,
+    limit: int,
+    sampling_key: str,
+) -> tuple[List[tuple[Identifier, URIRef]], int, int]:
+    """Choose a deterministic, target-balanced confirmation sample.
+
+    A non-positive limit retains every eligible pair.  Otherwise, selection is
+    round-robin over target classes: the first pass takes one representative
+    instance per class before any target gets a second check.  This makes a
+    bounded Konclude run informative about coverage breadth rather than merely
+    favoring whichever target URI sorts first.  Candidate order inside each
+    target is a stable SHA-256 permutation derived from the dataset key and
+    target URI, rather than lexical URI order.
+    """
+    by_target: Dict[URIRef, List[Identifier]] = {}
+    for node_term, target_term in assertion_pairs:
+        if isinstance(node_term, URIRef):
+            by_target.setdefault(target_term, []).append(node_term)
+    for target, members in by_target.items():
+        members.sort(
+            key=lambda member: (
+                hashlib.sha256(
+                    f"{sampling_key}\0{target}\0{member}".encode("utf-8")
+                ).digest(),
+                str(member),
+            )
+        )
+
+    total_candidates = sum(len(members) for members in by_target.values())
+    target_order = sorted(by_target, key=str)
+    if limit <= 0 or limit >= total_candidates:
+        return (
+            [(member, target) for target in target_order for member in by_target[target]],
+            total_candidates,
+            len(target_order),
+        )
+
+    selected: List[tuple[Identifier, URIRef]] = []
+    offsets = {target: 0 for target in target_order}
+    while len(selected) < limit:
+        made_progress = False
+        for target in target_order:
+            offset = offsets[target]
+            members = by_target[target]
+            if offset >= len(members):
+                continue
+            selected.append((members[offset], target))
+            offsets[target] = offset + 1
+            made_progress = True
+            if len(selected) >= limit:
+                break
+        if not made_progress:
+            break
+    return selected, total_candidates, len(target_order)
+
+
 def _count_property_terms(schema_graph: Graph) -> int:
     property_types = {
         RDF.Property,
@@ -174,7 +248,8 @@ def _append_csv_row(path: Path, row: dict) -> None:
     # the new values are retained rather than silently ignored by DictWriter.
     existing_rows: List[dict] = []
     fieldnames = list(row.keys())
-    if path.exists():
+    path_existed = path.exists()
+    if path_existed:
         with path.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
             existing_rows = list(reader)
@@ -187,7 +262,7 @@ def _append_csv_row(path: Path, row: dict) -> None:
                 writer.writerows(existing_rows)
     with path.open("a", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
-        if not existing_rows and not path.exists():
+        if not path_existed:
             writer.writeheader()
         writer.writerow(row)
 
@@ -361,6 +436,7 @@ def _build_benchmark_id(
     profiles: Sequence[str],
     devices: Sequence[str],
     engine_modes: Sequence[str],
+    oracles: Sequence[str],
     timeout_seconds: float,
     start_index: int,
 ) -> str:
@@ -372,6 +448,7 @@ def _build_benchmark_id(
         "profiles": list(profiles),
         "devices": list(devices),
         "engine_modes": list(engine_modes),
+        "oracles": list(oracles),
         "timeout_seconds": timeout_seconds,
         "start_index": start_index,
         "default_target_specs": list(DEFAULT_TARGET_SPECS),
@@ -518,7 +595,154 @@ def _run_reasoner_attempt(
             javac_command=javac_command,
             timeout_seconds=timeout_seconds,
         )
+    if backend == "hermit":
+        return run_owlapi_reasoner_queries(
+            query_graph=query_graph,
+            query_class_by_target=query_class_by_target,
+            candidate_terms=candidate_terms,
+            backend_name="hermit",
+            reasoner_name="hermit",
+            owlapi_home=owlapi_home,
+            java_command=java_command,
+            javac_command=javac_command,
+            timeout_seconds=timeout_seconds,
+        )
     raise ValueError(f"Unsupported benchmark reasoner backend: {backend}")
+
+
+def _oracle_coverage_columns(
+    *,
+    oracle_name: str,
+    oracle_result: object,
+    oracle_cache_hit: bool,
+    engine_members_by_target: Dict[URIRef, Set[Identifier]],
+    asserted_pairs: Set[tuple[Identifier, URIRef]],
+    ontology_graph: Graph,
+    timeout_seconds: float,
+    owlapi_home: Optional[str],
+    konclude_command: Optional[str],
+    konclude_confirmation_limit: int,
+    sampling_key: str,
+    confirmation_cache: Optional[Dict[tuple[str, tuple[tuple[Identifier, URIRef], ...]], object]] = None,
+    confirmation_cache_scope: str = "",
+    progress: Optional[Callable[[str], None]] = None,
+) -> dict:
+    """Build comparable, target-scoped coverage measurements for one oracle.
+
+    Konclude realization is retained as a lower bound.  Its engine-only facts
+    are additionally checked using ``O ∪ {a : not C}`` consistency queries;
+    the union of realized and confirmed facts is the hybrid comparison set.
+    """
+    prefix = oracle_name.replace("-", "_")
+    engine_new = _new_type_pairs(engine_members_by_target, asserted_pairs)
+    oracle_members = getattr(oracle_result, "members_by_target", {})
+    oracle_new = _new_type_pairs(oracle_members, asserted_pairs)
+    status = getattr(oracle_result, "status", "error")
+    elapsed_ms = getattr(oracle_result, "elapsed_ms", None)
+    columns = {
+        f"{prefix}_status": status,
+        # Realization is cached once per dataset/oracle.  Keep the actual
+        # measured time only on the cache-miss row so CSV aggregation cannot
+        # accidentally count a single oracle run once per engine profile.
+        f"{prefix}_realization_ms": None if oracle_cache_hit else elapsed_ms,
+        f"{prefix}_realization_cached_ms": elapsed_ms,
+        f"{prefix}_realization_cache_hit": oracle_cache_hit,
+        f"{prefix}_realization_new_type_assertions": len(oracle_new),
+        f"{prefix}_dag_new_type_assertions": len(engine_new),
+        f"{prefix}_realization_shared_new_type_assertions": len(engine_new & oracle_new),
+        f"{prefix}_realization_dag_only_new_type_assertions": len(engine_new - oracle_new),
+        f"{prefix}_realization_oracle_only_new_type_assertions": len(oracle_new - engine_new),
+    }
+    if oracle_name != "konclude" or status != "ok":
+        columns.update(
+            {
+                f"{prefix}_consistency_ms": None,
+                f"{prefix}_consistency_cached_ms": None,
+                f"{prefix}_consistency_cache_hit": False,
+                f"{prefix}_consistency_checks": 0,
+                f"{prefix}_consistency_confirmed": 0,
+                f"{prefix}_consistency_refuted": 0,
+                f"{prefix}_consistency_timeouts": 0,
+                f"{prefix}_consistency_errors": 0,
+                f"{prefix}_new_type_assertions": len(oracle_new),
+                f"{prefix}_shared_new_type_assertions": len(engine_new & oracle_new),
+                f"{prefix}_dag_only_new_type_assertions": len(engine_new - oracle_new),
+                f"{prefix}_oracle_only_new_type_assertions": len(oracle_new - engine_new),
+                f"{prefix}_consistency_candidate_assertions": 0,
+                f"{prefix}_consistency_candidate_target_classes": 0,
+                f"{prefix}_consistency_sampled_target_classes": 0,
+                f"{prefix}_consistency_sampling_strategy": "not_applicable",
+                f"{prefix}_consistency_sampling_seed_fingerprint": None,
+            }
+        )
+        return columns
+
+    selected_pairs, candidate_count, candidate_target_count = _select_konclude_confirmation_pairs(
+        engine_new - oracle_new,
+        limit=konclude_confirmation_limit,
+        sampling_key=sampling_key,
+    )
+    sampling_fingerprint = hashlib.sha256(sampling_key.encode("utf-8")).hexdigest()[:16]
+    if progress is not None:
+        progress(
+            "Konclude consistency confirmation: selected "
+            f"{len(selected_pairs)}/{candidate_count} DAG-only candidate(s) across "
+            f"{len({target for _node, target in selected_pairs})}/{candidate_target_count} "
+            "target class(es) using deterministic target round-robin sampling."
+        )
+    # Include the complete DAG-only set, not merely the capped sample.  A
+    # CPU/CUDA cache hit therefore certifies that their full output agrees.
+    complete_candidate_key = tuple(
+        sorted(engine_new - oracle_new, key=lambda pair: (str(pair[1]), str(pair[0])))
+    )
+    confirmation_key = (confirmation_cache_scope, complete_candidate_key)
+    confirmation_cache_hit = (
+        confirmation_cache is not None and confirmation_key in confirmation_cache
+    )
+    if confirmation_cache_hit:
+        confirmation = confirmation_cache[confirmation_key]
+        if progress is not None:
+            progress(
+                "Konclude consistency confirmation: reused cached result for an "
+                "identical profile/full candidate set."
+            )
+    else:
+        confirmation = run_konclude_assertion_confirmations(
+            ontology_graph,
+            selected_pairs,
+            owlapi_home=owlapi_home,
+            konclude_command=konclude_command,
+            timeout_seconds=timeout_seconds,
+            # ``selected_pairs`` is already capped and deliberately ordered.
+            max_assertions=0,
+            progress=progress,
+        )
+        if confirmation_cache is not None:
+            confirmation_cache[confirmation_key] = confirmation
+    hybrid_new = oracle_new | confirmation.confirmed_pairs
+    columns.update(
+        {
+            f"{prefix}_consistency_ms": None if confirmation_cache_hit else confirmation.elapsed_ms,
+            f"{prefix}_consistency_cached_ms": confirmation.elapsed_ms,
+            f"{prefix}_consistency_cache_hit": confirmation_cache_hit,
+            f"{prefix}_consistency_checks": confirmation.checked,
+            f"{prefix}_consistency_confirmed": confirmation.confirmed,
+            f"{prefix}_consistency_refuted": confirmation.refuted,
+            f"{prefix}_consistency_timeouts": confirmation.timed_out,
+            f"{prefix}_consistency_errors": confirmation.errors,
+            f"{prefix}_consistency_status": confirmation.status,
+            f"{prefix}_consistency_candidate_assertions": candidate_count,
+            f"{prefix}_consistency_candidate_target_classes": candidate_target_count,
+            f"{prefix}_consistency_sampled_target_classes": len({target for _node, target in selected_pairs}),
+            f"{prefix}_consistency_sampling_strategy": "seeded_target_round_robin_sha256",
+            f"{prefix}_consistency_sampling_seed_fingerprint": sampling_fingerprint,
+            f"{prefix}_new_type_assertions": len(hybrid_new),
+            f"{prefix}_shared_new_type_assertions": len(engine_new & hybrid_new),
+            f"{prefix}_dag_only_new_type_assertions": len(engine_new - hybrid_new),
+            f"{prefix}_oracle_only_new_type_assertions": len(hybrid_new - engine_new),
+        }
+    )
+    return columns
 
 
 def run_paper_benchmark(
@@ -530,6 +754,7 @@ def run_paper_benchmark(
     profiles: Sequence[str] = DEFAULT_ENGINE_PROFILES,
     devices: Sequence[str] = DEFAULT_ENGINE_DEVICES,
     engine_modes: Sequence[str] = DEFAULT_ENGINE_MODES,
+    oracles: Sequence[str] = (),
     timeout_seconds: float,
     start_index: int = 1,
     csv_path: str,
@@ -539,10 +764,16 @@ def run_paper_benchmark(
     elk_jar: Optional[str] = None,
     java_command: str = "java",
     javac_command: str = "javac",
+    konclude_command: Optional[str] = None,
+    konclude_confirmation_limit: int = 0,
     graph_load_cache: str = "on",
     graph_load_cache_dir: Optional[str] = None,
     data_loader: str = "auto",
 ) -> None:
+    oracles = _dedupe_in_order([oracle.strip().lower() for oracle in oracles])
+    unsupported_oracles = set(oracles) - {"elk", "openllet", "hermit", "konclude"}
+    if unsupported_oracles:
+        raise ValueError("Unsupported coverage oracle(s): " + ", ".join(sorted(unsupported_oracles)))
     start_t0 = perf_counter()
     benchmark_id = _build_benchmark_id(
         schema_paths=schema_paths,
@@ -552,6 +783,7 @@ def run_paper_benchmark(
         profiles=profiles,
         devices=devices,
         engine_modes=engine_modes,
+        oracles=oracles,
         timeout_seconds=timeout_seconds,
         start_index=start_index,
     )
@@ -591,6 +823,20 @@ def run_paper_benchmark(
         if not ok:
             raise RuntimeError(f"Openllet preflight failed: {error_text}")
         _progress(start_t0, "Finished Openllet preflight.")
+    if "hermit" in set(reasoners) | set(oracles):
+        _progress(start_t0, "Running one-time HermiT preflight...")
+        ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
+            reasoner_name="hermit",
+            owlapi_home=owlapi_home,
+            java_command=java_command,
+            javac_command=javac_command,
+        )
+        if not ok:
+            raise RuntimeError(f"HermiT preflight failed: {error_text}")
+        _progress(start_t0, "Finished HermiT preflight.")
+    if "konclude" in oracles:
+        # Fail before a long sweep when the optional external executable is absent.
+        resolve_konclude_command(konclude_command)
 
     schema_load_source = describe_rdflib_graph_load_source(
         schema_paths,
@@ -646,15 +892,26 @@ def run_paper_benchmark(
         if not target_terms:
             raise RuntimeError(f"No targets resolved for dataset {dataset_name}.")
 
-        asserted_target_pairs = _collect_asserted_target_pairs(data_graph, target_terms)
-        candidate_terms = _collect_candidate_terms(data_graph)
+        # The native ABox includes schema-side individuals too.  Use the same
+        # complete input universe for asserted baselines and oracle candidates,
+        # so a schema assertion is never misreported as a novel inference.
+        ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
+        asserted_target_pairs = _collect_asserted_target_pairs(ontology_graph, target_terms)
+        candidate_terms = _collect_candidate_terms(ontology_graph)
         dataset_triple_count = len(data_graph)
         abox_individual_count = _count_abox_individuals(data_graph)
         query_graph, query_class_by_target = build_oracle_query_graph(
-            aggregate_rdflib_graphs((schema_graph, data_graph)),
+            ontology_graph,
             target_terms,
             mode="native",
         )
+        oracle_discoveries: Dict[str, object] = {}
+        # Confirmation is more expensive than realization. Cache only when a
+        # profile emits the exact same full candidate set, which normally lets
+        # CPU/CUDA repeats share the result without masking divergence.
+        konclude_confirmation_cache: Dict[
+            tuple[str, tuple[tuple[Identifier, URIRef], ...]], object
+        ] = {}
 
         for run in dataset_runs:
             if run.run_index < start_index:
@@ -710,6 +967,7 @@ def run_paper_benchmark(
             last_timing_groups: Optional[dict] = None
             last_dag_stats_by_target: Optional[dict] = None
             last_timing_breakdown: Optional[str] = None
+            last_engine_result = None
 
             for attempt in range(1, k + 1):
                 attempt_t0 = perf_counter()
@@ -724,6 +982,7 @@ def run_paper_benchmark(
                             engine_mode=run.engine_mode or "stratified",
                         )
                         engine_result = attempt_result["engine_result"]
+                        last_engine_result = engine_result
                         stage_summary = attempt_result["stage_summary"]
                         engine_specifics = attempt_result["engine_specifics"]
                         last_timing_breakdown = attempt_result["timing_breakdown"]
@@ -857,7 +1116,68 @@ def run_paper_benchmark(
                         torch.cuda.empty_cache()
                     break
 
+            coverage_columns: dict = {}
+            if run.kind == "engine" and status == "ok" and last_engine_result is not None:
+                for oracle_name in oracles:
+                    oracle_cache_hit = oracle_name in oracle_discoveries
+                    if not oracle_cache_hit:
+                        if oracle_name == "konclude":
+                            _progress(
+                                start_t0,
+                                "Starting Konclude realization for "
+                                f"{dataset_name}: {len(target_terms)} target class(es), "
+                                f"{len(candidate_terms)} candidate individual(s).",
+                            )
+                            oracle_discoveries[oracle_name] = run_konclude_realization_queries(
+                                ontology_graph,
+                                target_terms,
+                                candidate_terms,
+                                owlapi_home=owlapi_home,
+                                konclude_command=konclude_command,
+                                timeout_seconds=timeout_seconds,
+                                progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
+                            )
+                            konclude_result = oracle_discoveries[oracle_name]
+                            _progress(
+                                start_t0,
+                                "Finished Konclude realization for "
+                                f"{dataset_name}: status={konclude_result.status}, "
+                                f"elapsed={konclude_result.elapsed_ms / 1000.0:.3f} s.",
+                            )
+                        else:
+                            oracle_discoveries[oracle_name] = _run_reasoner_attempt(
+                                backend=oracle_name,
+                                query_graph=query_graph,
+                                query_class_by_target=query_class_by_target,
+                                candidate_terms=candidate_terms,
+                                timeout_seconds=timeout_seconds,
+                                owlapi_home=owlapi_home,
+                                elk_classpath=resolved_elk_classpath,
+                                elk_jar=elk_jar,
+                                java_command=java_command,
+                                javac_command=javac_command,
+                            )
+                    coverage_columns.update(
+                        _oracle_coverage_columns(
+                            oracle_name=oracle_name,
+                            oracle_result=oracle_discoveries[oracle_name],
+                            oracle_cache_hit=oracle_cache_hit,
+                            engine_members_by_target=last_engine_result.members_by_target,
+                            asserted_pairs=asserted_target_pairs,
+                            ontology_graph=ontology_graph,
+                            timeout_seconds=timeout_seconds,
+                            owlapi_home=owlapi_home,
+                            konclude_command=konclude_command,
+                            konclude_confirmation_limit=konclude_confirmation_limit,
+                            sampling_key=dataset_path,
+                            confirmation_cache=konclude_confirmation_cache,
+                            confirmation_cache_scope=run.profile or "",
+                            progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
+                        )
+                    )
+
             row = dict(row_base)
+            row.update(coverage_columns)
             row.update(
                 {
                     "status": status.upper(),
@@ -932,7 +1252,23 @@ def main() -> None:
     parser.add_argument("--datasets", nargs="+", required=True, help="Dataset RDF files to benchmark.")
     parser.add_argument("--data-loader", choices=["auto", "fastkg", "rdflib"], default="auto")
     parser.add_argument("-k", type=int, required=True, help="Number of repetitions per configuration.")
-    parser.add_argument("--reasoners", nargs="*", default=["elk", "openllet"], choices=["elk", "openllet"], help="Reasoners to benchmark.")
+    parser.add_argument(
+        "--reasoners",
+        nargs="*",
+        default=["elk", "openllet"],
+        choices=["elk", "openllet", "hermit"],
+        help="Reasoners to time in independent benchmark rows.",
+    )
+    parser.add_argument(
+        "--oracles",
+        nargs="*",
+        default=[],
+        choices=["elk", "openllet", "hermit", "konclude"],
+        help=(
+            "Optional coverage oracles compared with each engine row. Konclude uses "
+            "realization plus pointwise consistency confirmation for engine-only facts."
+        ),
+    )
     parser.add_argument(
         "--profiles",
         nargs="+",
@@ -963,6 +1299,13 @@ def main() -> None:
     parser.add_argument("--elk-jar", help="Explicit ELK jar/path override.")
     parser.add_argument("--java-command", default="java")
     parser.add_argument("--javac-command", default="javac")
+    parser.add_argument("--konclude-command", help="Konclude executable override.")
+    parser.add_argument(
+        "--konclude-confirmation-limit",
+        type=int,
+        default=0,
+        help="Maximum engine-only facts to confirm with Konclude; 0 checks all eligible facts.",
+    )
     parser.add_argument("--graph-load-cache", choices=["off", "on", "refresh"], default="on")
     parser.add_argument("--graph-load-cache-dir")
     args = parser.parse_args()
@@ -979,6 +1322,7 @@ def main() -> None:
         profiles=profiles,
         devices=devices,
         engine_modes=engine_modes,
+        oracles=_dedupe_in_order(args.oracles),
         timeout_seconds=args.timeout_seconds,
         start_index=args.start_index,
         csv_path=args.csv_path,
@@ -988,6 +1332,8 @@ def main() -> None:
         elk_jar=args.elk_jar,
         java_command=args.java_command,
         javac_command=args.javac_command,
+        konclude_command=args.konclude_command,
+        konclude_confirmation_limit=args.konclude_confirmation_limit,
         graph_load_cache=args.graph_load_cache,
         graph_load_cache_dir=args.graph_load_cache_dir,
         data_loader=args.data_loader,

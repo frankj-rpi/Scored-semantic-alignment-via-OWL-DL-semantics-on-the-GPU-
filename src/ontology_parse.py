@@ -2970,6 +2970,19 @@ def _load_fastkg_native_runtime_dataset(
         for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst)
         if int(prop) in set(schema_maps.irreflexive_properties) and int(src) != int(dst)
     }))
+    # Equality saturation may rebuild/compact the native ABox vocabulary.
+    # Preserve terms for final KGraph lowering rather than retaining the
+    # transient compact IDs above (which are still needed by sameAs closure).
+    irreflexive_terms = tuple(sorted(
+        {
+            tuple(sorted(
+                (native_abox.mapping.node_terms[left], native_abox.mapping.node_terms[right]),
+                key=_term_sort_key,
+            ))
+            for left, right in irreflexive_pairs
+        },
+        key=lambda pair: (_term_sort_key(pair[0]), _term_sort_key(pair[1])),
+    ))
     if materialize_atomic_domain_range or materialize_horn_safe_domain_range:
         t0 = perf_counter()
         if materialize_horn_safe_domain_range:
@@ -3069,10 +3082,6 @@ def _load_fastkg_native_runtime_dataset(
         if schema_maps is not None
         else ()
     )
-    irreflexive_terms = [
-        (native_abox.mapping.node_terms[left], native_abox.mapping.node_terms[right])
-        for left, right in irreflexive_pairs
-    ]
     # ABox ``owl:differentFrom`` is equally valid certified-distinctness
     # evidence.  Keep it alongside schema ``AllDifferent`` pairs at the sole
     # KGraph lowering boundary so both the regular and signed cardinality

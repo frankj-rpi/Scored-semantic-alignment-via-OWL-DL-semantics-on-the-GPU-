@@ -25,9 +25,11 @@ from .oracle_compare import (
     run_materialized_realization_queries,
     run_konclude_assertion_confirmations,
     run_konclude_realization_queries,
+    run_owlapi_reasoner_queries,
     run_owlready2_queries,
     run_owlrl_queries,
     validate_elk_backend,
+    validate_owlapi_reasoner_backend,
 )
 from .ontology_parse import (
     attach_fastkg_native_store_if_available,
@@ -209,6 +211,18 @@ def run_owl2bench_benchmark(
             print("Openllet preflight failed before engine execution.")
             print(error_text)
             return
+    if "hermit" in oracle_backends:
+        ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
+            reasoner_name="hermit",
+            owlapi_home=owlapi_home,
+            java_command=elk_java_command,
+            javac_command=elk_javac_command,
+        )
+        if not ok:
+            print("")
+            print("HermiT preflight failed before engine execution.")
+            print(error_text)
+            return
 
     resolution_cache: Dict[str, tuple[float, object]] = {}
     for engine_mode in modes:
@@ -333,23 +347,36 @@ def run_owl2bench_benchmark(
                         javac_command=elk_javac_command,
                     )
                 )
+            elif backend == "hermit":
+                oracle_results.append(
+                    run_owlapi_reasoner_queries(
+                        query_graph=query_graph,
+                        query_class_by_target=query_class_by_target,
+                        candidate_terms=candidate_terms,
+                        backend_name="hermit",
+                        reasoner_name="hermit",
+                        owlapi_home=owlapi_home,
+                        java_command=elk_java_command,
+                        javac_command=elk_javac_command,
+                    )
+                )
             else:
                 raise ValueError(f"Unsupported oracle backend: {backend}")
 
         konclude_confirmation = None
         if konclude_confirmation_requested:
-            oracle_results.append(
-                run_konclude_realization_queries(
-                    ontology_graph,
-                    resolution.resolved_targets,
-                    candidate_terms,
-                    owlapi_home=owlapi_home,
-                )
+            konclude_discovery = run_konclude_realization_queries(
+                ontology_graph,
+                resolution.resolved_targets,
+                candidate_terms,
+                owlapi_home=owlapi_home,
             )
+            oracle_results.append(konclude_discovery)
             konclude_pairs = [
                 (member, target)
                 for target, members in engine_result.members_by_target.items()
                 for member in members
+                if member not in konclude_discovery.members_by_target.get(target, set())
             ]
             eligible = sum(isinstance(member, URIRef) for member, _target in konclude_pairs)
             checked = min(eligible, 100)
@@ -643,7 +670,7 @@ def main() -> None:
         nargs="+",
         default=[],
         help=(
-            "Oracle backend names (owlrl, owlready2, elk, openllet), `konclude-file` "
+            "Oracle backend names (owlrl, owlready2, elk, openllet, hermit), `konclude-file` "
             "(data/konclude/Output_<data filename>), and/or realization-file paths. Default: none."
         ),
     )

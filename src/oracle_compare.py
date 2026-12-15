@@ -6,7 +6,7 @@ from hashlib import sha1
 from pathlib import Path
 import shutil
 from time import perf_counter
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import contextlib
 import ctypes
 import io
@@ -83,7 +83,7 @@ DEFAULT_OWLAPI_HOME = Path(__file__).resolve().parents[1] / "comparison" / "owla
 
 
 ORACLE_NS = Namespace("urn:dag-oracle:")
-KNOWN_ORACLE_BACKENDS = frozenset({"owlrl", "owlready2", "elk", "openllet", "konclude"})
+KNOWN_ORACLE_BACKENDS = frozenset({"owlrl", "owlready2", "elk", "openllet", "hermit", "konclude"})
 KONCLUDE_FILE_ORACLE = "konclude-file"
 KNOWN_ORACLE_SOURCES = KNOWN_ORACLE_BACKENDS | {KONCLUDE_FILE_ORACLE}
 
@@ -158,6 +158,31 @@ def resolve_konclude_command(command: Optional[str] = None) -> Path:
             f"{candidate}; use --konclude-command or KONCLUDE_COMMAND to override."
         )
     return candidate
+
+
+def resolve_hermit_jar(path: Optional[str] = None) -> Path:
+    """Locate the standalone HermiT distribution supplied with this project."""
+    configured = path or os.environ.get("HERMIT_JAR")
+    candidate = (
+        Path(configured)
+        if configured
+        else Path(__file__).resolve().parents[1] / ".HermiT" / "HermiT.jar"
+    )
+    if not candidate.is_file():
+        raise FileNotFoundError(
+            "HermiT oracle requires HermiT.jar. Expected "
+            f"{candidate}; use HERMIT_JAR to override."
+        )
+    return candidate
+
+
+def _reasoner_classpath(classpath: str, reasoner_name: str) -> str:
+    """Extend the common OWLAPI classpath with a reasoner distribution if needed."""
+    if reasoner_name.strip().lower() != "hermit":
+        return classpath
+    hermit_jar = str(resolve_hermit_jar())
+    entries = classpath.split(os.pathsep)
+    return classpath if hermit_jar in entries else os.pathsep.join((*entries, hermit_jar))
 
 
 def _owl_xml_class_assertions(path: str | Path) -> Optional[Set[tuple[URIRef, URIRef]]]:
@@ -4308,6 +4333,69 @@ def _compile_owlapi_helper(
     return build_dir
 
 
+def _run_subprocess_with_heartbeat(
+    command: Sequence[str],
+    *,
+    timeout_seconds: Optional[float],
+    progress: Optional[Callable[[str], None]],
+    description: str,
+    heartbeat_seconds: float = 30.0,
+) -> subprocess.CompletedProcess[str]:
+    """Run a subprocess while emitting bounded wait heartbeats when requested."""
+    if progress is None:
+        return subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+
+    started = perf_counter()
+    process = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    while True:
+        elapsed_seconds = perf_counter() - started
+        remaining_seconds = (
+            None if timeout_seconds is None else timeout_seconds - elapsed_seconds
+        )
+        if remaining_seconds is not None and remaining_seconds <= 0:
+            process.kill()
+            stdout, stderr = process.communicate()
+            raise subprocess.TimeoutExpired(
+                command,
+                timeout_seconds,
+                output=stdout,
+                stderr=stderr,
+            )
+        try:
+            stdout, stderr = process.communicate(
+                timeout=(
+                    heartbeat_seconds
+                    if remaining_seconds is None
+                    else min(heartbeat_seconds, remaining_seconds)
+                )
+            )
+            if process.returncode:
+                raise subprocess.CalledProcessError(
+                    process.returncode,
+                    command,
+                    output=stdout,
+                    stderr=stderr,
+                )
+            return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired:
+            elapsed_seconds = perf_counter() - started
+            limit_text = (
+                "no timeout" if timeout_seconds is None else f"{timeout_seconds:.1f} s timeout"
+            )
+            progress(f"{description}: still running after {elapsed_seconds:.1f} s ({limit_text}).")
+
+
 def run_konclude_assertion_confirmations(
     ontology_graph: Graph,
     assertion_pairs: Sequence[Tuple[Identifier, URIRef]],
@@ -4318,6 +4406,8 @@ def run_konclude_assertion_confirmations(
     javac_command: str = "javac",
     timeout_seconds: float = 30.0,
     max_assertions: int = 100,
+    progress: Optional[Callable[[str], None]] = None,
+    progress_every: int = 10,
 ) -> KoncludeConfirmationResult:
     """Confirm selected ``C(a)`` claims via ``O ∪ {a : not C}`` consistency.
 
@@ -4331,6 +4421,11 @@ def run_konclude_assertion_confirmations(
         selected = selected[:max_assertions]
     if not selected:
         return KoncludeConfirmationResult(elapsed_ms=0.0, confirmed_pairs=set())
+    if progress is not None:
+        progress(
+            "Konclude consistency confirmation: preparing "
+            f"{len(selected)} assertion check(s), each limited to {timeout_seconds:.1f} s."
+        )
     try:
         classpath = _resolve_elk_classpath(elk_classpath=None, elk_jar=None, owlapi_home=owlapi_home)
         if not classpath:
@@ -4353,14 +4448,34 @@ def run_konclude_assertion_confirmations(
                  "OwlapiOracleRunner", "--export-negated-checks", str(source), str(generated), str(checks)],
                 check=True, capture_output=True, text=True,
             )
+            if progress is not None:
+                progress("Konclude consistency confirmation: generated negated-check ontologies.")
             confirmed: Set[Tuple[Identifier, URIRef]] = set()
             refuted = timed_out = errors = 0
             for index, pair in enumerate(selected):
+                check_number = index + 1
+                emit_progress = (
+                    check_number == 1
+                    or check_number == len(selected)
+                    or check_number % max(1, progress_every) == 0
+                )
+                if progress is not None and emit_progress:
+                    progress(
+                        "Konclude consistency confirmation: starting check "
+                        f"{check_number}/{len(selected)} "
+                        f"(confirmed={len(confirmed)}, refuted={refuted}, "
+                        f"timeouts={timed_out}, errors={errors})."
+                    )
                 output = temp_root / f"check-{index}.txt"
                 try:
-                    subprocess.run(
+                    _run_subprocess_with_heartbeat(
                         [str(executable), "consistency", "-i", str(generated / f"check-{index}.owl.xml"), "-o", str(output)],
-                        check=True, capture_output=True, text=True, timeout=timeout_seconds,
+                        timeout_seconds=timeout_seconds,
+                        progress=progress,
+                        description=(
+                            "Konclude consistency confirmation: check "
+                            f"{check_number}/{len(selected)}"
+                        ),
                     )
                     # Konclude writes `false` for an inconsistent ontology:
                     # precisely the condition establishing O entails C(a).
@@ -4373,8 +4488,25 @@ def run_konclude_assertion_confirmations(
                         errors += 1
                 except subprocess.TimeoutExpired:
                     timed_out += 1
+                    if progress is not None:
+                        progress(
+                            "Konclude consistency confirmation: check "
+                            f"{check_number}/{len(selected)} timed out; continuing."
+                        )
                 except Exception:
                     errors += 1
+                    if progress is not None:
+                        progress(
+                            "Konclude consistency confirmation: check "
+                            f"{check_number}/{len(selected)} errored; continuing."
+                        )
+            if progress is not None:
+                progress(
+                    "Konclude consistency confirmation: completed "
+                    f"{len(selected)}/{len(selected)} checks "
+                    f"(confirmed={len(confirmed)}, refuted={refuted}, "
+                    f"timeouts={timed_out}, errors={errors})."
+                )
             return KoncludeConfirmationResult(
                 elapsed_ms=(perf_counter() - started) * 1000.0,
                 checked=len(selected), confirmed=len(confirmed), refuted=refuted,
@@ -4398,6 +4530,7 @@ def run_konclude_realization_queries(
     owlapi_home: Optional[str] = None,
     konclude_command: Optional[str] = None,
     timeout_seconds: float = 300.0,
+    progress: Optional[Callable[[str], None]] = None,
 ) -> BackendQueryResult:
     """Run Konclude realization as an explicitly incomplete discovery oracle."""
     started = perf_counter()
@@ -4420,9 +4553,11 @@ def run_konclude_realization_queries(
                  "--export-owlxml", str(source), str(ontology)],
                 check=True, capture_output=True, text=True,
             )
-            subprocess.run(
+            _run_subprocess_with_heartbeat(
                 [str(executable), "realisation", "-i", str(ontology), "-o", str(realization)],
-                check=True, capture_output=True, text=True, timeout=timeout_seconds,
+                timeout_seconds=timeout_seconds,
+                progress=progress,
+                description="Konclude realization",
             )
             result = run_materialized_realization_queries(
                 [realization], target_classes=target_classes, candidate_terms=candidate_terms,
@@ -4648,6 +4783,10 @@ def validate_owlapi_reasoner_backend(
     if not classpath:
         return False, "No OWLAPI classpath could be resolved.", None
     try:
+        classpath = _reasoner_classpath(classpath, reasoner_name)
+    except FileNotFoundError as exc:
+        return False, str(exc), None
+    try:
         helper_dir = _compile_owlapi_helper(classpath=classpath, javac_command=javac_command)
         run_classpath = os.pathsep.join([str(helper_dir), classpath])
         cmd = [java_command]
@@ -4697,6 +4836,14 @@ def run_owlapi_reasoner_queries(
             error="No OWLAPI classpath could be resolved.",
         )
 
+    try:
+        classpath = _reasoner_classpath(classpath, reasoner_name)
+    except FileNotFoundError as exc:
+        return BackendQueryResult(
+            backend=backend_name, elapsed_ms=0.0,
+            members_by_target={target: set() for target in query_class_by_target},
+            status="error", error=str(exc),
+        )
     workspace_temp_root = Path.cwd() / ".tmp" / "owlapi-oracle"
     workspace_temp_root.mkdir(parents=True, exist_ok=True)
     temp_root = workspace_temp_root / f"dag-owlapi-oracle-{uuid.uuid4().hex}"
@@ -4842,6 +4989,15 @@ def run_owlapi_reasoner_assertion_consistency_checks(
             status="error",
             error="No OWLAPI classpath could be resolved.",
         )
+    try:
+        classpath = _reasoner_classpath(classpath, reasoner_name)
+    except FileNotFoundError as exc:
+        return AssertionConsistencyCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=str(exc),
+        )
 
     workspace_temp_root = Path.cwd() / ".tmp" / "owlapi-oracle"
     workspace_temp_root.mkdir(parents=True, exist_ok=True)
@@ -4971,6 +5127,15 @@ def run_owlapi_reasoner_assertion_entailment_checks(
             elapsed_ms=0.0,
             status="error",
             error="No OWLAPI classpath could be resolved.",
+        )
+    try:
+        classpath = _reasoner_classpath(classpath, reasoner_name)
+    except FileNotFoundError as exc:
+        return AssertionEntailmentCheckResult(
+            backend=backend_name,
+            elapsed_ms=0.0,
+            status="error",
+            error=str(exc),
         )
 
     workspace_temp_root = Path.cwd() / ".tmp" / "owlapi-oracle"
@@ -5299,6 +5464,23 @@ def run_oracle_comparison(
             print(error_text)
             return
         _progress("Finished Openllet preflight.")
+    if "hermit" in oracle_backends:
+        _progress("Starting HermiT preflight...")
+        preflight_t0 = perf_counter()
+        ok, error_text, _resolved_classpath = validate_owlapi_reasoner_backend(
+            reasoner_name="hermit",
+            owlapi_home=owlapi_home,
+            java_command=elk_java_command,
+            javac_command=elk_javac_command,
+        )
+        _hermit_preflight_elapsed_ms = (perf_counter() - preflight_t0) * 1000.0
+        if not ok:
+            print("=== Oracle Comparison ===")
+            print(f"HermiT preflight time: {_format_elapsed_seconds(_hermit_preflight_elapsed_ms)}")
+            print("HermiT preflight failed before engine execution.")
+            print(error_text)
+            return
+        _progress("Finished HermiT preflight.")
 
     schema_load_source = describe_rdflib_graph_load_source(
         schema_paths,
@@ -5476,6 +5658,20 @@ def run_oracle_comparison(
                     java_options=elk_java_options,
                 )
             )
+        elif backend == "hermit":
+            oracle_results.append(
+                run_owlapi_reasoner_queries(
+                    query_graph=query_graph,
+                    query_class_by_target=query_class_by_target,
+                    candidate_terms=candidate_terms,
+                    backend_name="hermit",
+                    reasoner_name="hermit",
+                    owlapi_home=owlapi_home,
+                    java_command=elk_java_command,
+                    javac_command=elk_javac_command,
+                    java_options=elk_java_options,
+                )
+            )
         else:
             raise ValueError(f"Unsupported oracle backend: {backend}")
         _progress(f"Finished oracle backend: {backend}.")
@@ -5483,20 +5679,20 @@ def run_oracle_comparison(
     konclude_confirmation: Optional[KoncludeConfirmationResult] = None
     if konclude_confirmation_requested:
         _progress("Running Konclude realization discovery...")
-        oracle_results.append(
-            run_konclude_realization_queries(
-                ontology_graph,
-                target_terms,
-                candidate_terms,
-                owlapi_home=owlapi_home,
-                konclude_command=konclude_command,
-            )
+        konclude_discovery = run_konclude_realization_queries(
+            ontology_graph,
+            target_terms,
+            candidate_terms,
+            owlapi_home=owlapi_home,
+            konclude_command=konclude_command,
         )
+        oracle_results.append(konclude_discovery)
         _progress("Finished Konclude realization discovery.")
         konclude_pairs = [
             (member, target)
             for target, members in engine_result.members_by_target.items()
             for member in _sorted_terms(members)
+            if member not in konclude_discovery.members_by_target.get(target, set())
         ]
         eligible = sum(isinstance(member, URIRef) for member, _target in konclude_pairs)
         checked = min(eligible, konclude_confirmation_limit) if konclude_confirmation_limit > 0 else eligible
@@ -5792,7 +5988,7 @@ def main() -> None:
         nargs="+",
         default=[],
         help=(
-            "Oracle backend names (owlrl, owlready2, elk, openllet), `konclude-file` "
+            "Oracle backend names (owlrl, owlready2, elk, openllet, hermit), `konclude-file` "
             "(data/konclude/Output_<data filename>), and/or realization-file paths. Default: none."
         ),
     )
