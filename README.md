@@ -1,6 +1,6 @@
 # TensorKG
 
-**Note: to read the ISWC paper, see either the canonical version hosted by Springer at [doi.org/10.1007/978-3-032-42026-8_12](https://doi.org/10.1007/978-3-032-42026-8_12) or the camera-ready submission hosted on [the authors' personal website](https://tetherless-world.github.io/tensorkg/ISWC_2026__submitted_version.pdf)
+**Note: to read the ISWC paper, see either the canonical version hosted by Springer at [doi.org/10.1007/978-3-032-42026-8_12](https://doi.org/10.1007/978-3-032-42026-8_12) or the camera-ready submission hosted on [the authors' personal website](https://tetherless-world.github.io/tensorkg/ISWC_2026__submitted_version.pdf)**
 
 TensorKG is an experimental GPU-oriented reasoning and concept alignment scoring engine for OWL-backed KGs. It compiles OWL class restrictions into a directed acyclic graph of constraints, converts KGs into a GPU-friendly tensor representation, and then evaluates each layer of constraints against all KG nodes simultaneously on the CPU or GPU (via CUDA bindings).
 
