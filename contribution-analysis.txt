@@ -1,0 +1,124 @@
+
+StudyAidr team only has 2 contributors: Mayge Cheung and "GoatHero" who I assume is Riley Horling (as Riley created the demo) though I don't know for certain. There is no contribution statement in the repo that I could find, and the contribution statement in the paper only described writing the paper itself.
+https://github.com/GoatHero/StudyAider
+Contribution statement:
+- Riley worked on testing and data, citing articles. 
+- Mayge worked on the intro, problem statement, and the approaches sections in this paper. 
+- Carolyn worked on an abstract section and several sections that lacked in depth information which included sections such as the failure analyses.
+
+RegretNet: Veronica only has one commit, but her commit is for making the entire frontend website for the app. The repo is only 3 weeks old so she may have contributed more before it was made, I can't tell.
+https://github.com/kachhy/RegretNet
+Contribution statement: 
+- Kai Chung curated the training dataset, trained
+the neural network, tested the neural network, conducted red-team evaluation, and wrote up quantitative findings. 
+- James Tarantino implemented our LLM, and developed the system map and detailed our system’s risks. 
+- Verónica Urgell del Prado reviewed move validation, helped check the evaluation results, and helped formatting the paper into LaTeX.
+
+Breast Cancer Histopathology Classification: Reese Haag has only has 2 commits, on 11/20 and 11/21. They both appear to be real code contributions, but I didn't see anything other than those two. 
+https://github.com/dragofiro/Intro-To-AI-Breast-Cancer-Classification
+Contribution statement:
+- Mackinley Cho led the design and implementation of the prototype. He built the core classification and evaluation pipeline, trained and evaluated the EfficientNetB0
+models, and generated the image- and patient-level prediction exports and the threshold comparison tools used in the team’s analysis.
+- Claire Lewis identified and corrected the cutoff-selection issue, analyzed the trade-off between missed malignant records and false alarms, built the browser-based fold-level results viewer, and contributed to the system and semantic architecture diagram.
+- Reese Haag contributed to problem framing and project documentation, ran the heatmap inspection previews, and documented subtype prediction errors and qualitative observations
+
+Medical arrangement: There is only one contributor to this repo (hjj900hjj). I assume that is Jiajun He. 
+https://github.com/hjj900hjj/medical-arrangement
+Contribution statement:
+- [Owen Ou]: [Responsible for doctor matching, appointment scheduling, database integration, and user
+interface development.]
+- [Jiajun He]: [Responsible for project design, LLM integration, prompt development, and the medical
+interview workflow.]
+- [Zekai Lyu]: [Responsible for system evaluation, failure analysis, risk assessment, and project
+documentation.]
+
+Mario score maximizer: Andrew Confortini is the only contributor to this repo. 
+https://github.com/aconfo/Mario-Score-Maximizer
+Contribution statement:
+Individual Contributions
+- Parker Chung: Did semantic map, readiness decisions, system boundaries, oversight consideration, background and related work.
+- Lohith Lingutla: Project evolution and decisions, Experimental Setup and Evaluation, and the future work part of the Conclusion.
+- Andrew Confortini: Did abstract, Introduction, GitHub link, Results and Analysis, and References
+
+Med interaction and information: Andy Vu seemingly made most contributions. Isabelle Hernandez made 1 commit, adding a data loader script and Sophia You made 1 commit, adding a front end system. 
+https://github.com/Skyguy129/Med-Interaction-and-information
+– Andy Vu: Architecture and experiments.
+– Isabelle Hernandez: Introduction, background, conclusion, and limitations.
+– Sophia You: Evolution/decisions and results/analysis
+
+Nearest neighbor classifier: Only two contributors, Blessing and Alex Jadus
+https://github.com/somesimplecode/Nearest-Neighbor-Classifier
+Contribution statement:
+Individual Contributions 
+- Alex Jadus: proposed the original comparison-matrix algorithm, created foundational model the team iterated upon, wrote Sections 1-2 
+- Anthony Cruz: helped compile and create necessary training and testing data for model, wrote Section 4 
+- Blessing Esochaghi: created red-team dataset, expanding the model to be able to test against the new data, implemented ablation table, wrote Section 3, edited paper
+
+MusicalNotationOMR: One contributor only, Anagha Krishna.
+https://github.com/MusicalNotationOMR/MusicalNotationOMR
+Contribution statement:
+Individual Contributions
+- Maxwell Bast: Compiled the A3 dossier, investigated dataset leakage, reorganized the legacy CNN validation dataset, and documented evaluation findings, risks, and system boundaries.
+- Elijah Dalelio: Developed and evaluated the CRNN recognition pipeline, ran benchmark testing, integrated full-page recognition, and documented the implementation.
+- Anagha Krishna: Contributed to the development and integration of the original CNN recognition approach and musical notation processing, oversaw testing components before evaluation.
+
+Citi Bike Rebalancer: 2 contributors, Gavin Cheung and Ryo Yoshida. Gavin was the main implementer. Ryo added some tests across 3 commits. 
+https://github.com/gavinc1225/Citi-Bike-Rebalancer
+Contribution statement:
+– Gavin Cheung: Abstract, introduction, background and related work.
+– Ryo Yoshida: Project evolution, final architecture, experimental setup and evaluation.
+– Fatima Diallo: Results and analysis, discussion and limitations, conclusion and future work, literature review
+
+Connect 4: Connor Thelen is the only contributor. It sounds like the other two did literally nothing. So much so that they literally didn't even add a contribution statement faking something.
+https://github.com/galaxyman2424/connect4
+Contribution statement:
+Connor Thelen: problem formulation; implementation of the engine, website, neural network training pipelines, score head, ensembles and distillation, C search, arena and analysis scripts; all training runs on his GPU workstation; evaluation and figures; paper writing.
+
+AI Game Recommender: Only 1 contribution by Olivier, which was a Python script that performs RAG.
+https://github.com/TheGoatInTheBoat/AI-Game-Recommender
+Contribution statement:
+Individual Contributions.
+- Dan Aube. Collecting and curating test data for neural networks and LLMs, LLM prompt engineering and testing, system map + diagram, problem statement, slide formatting and planning, RAG pick stability test, final paper sections 4, 7, and 8.
+- Olivier Szorc. RAG analysis and data collection, LLM prompting, integrated the system into one working pipeline, RAG implementation and testing, connected the input guard and built the similarity recommender, the RAG step, the evaluation harness, ran the guard, retrieval
+- Edward Tian. Model programming for Neural Network, analysis for LLM, data collecting for RAG, agent guard programming, input / output adaptation
+
+Poly: Siddiq is the only contributor, but the entire repo was uploaded in one commit, so I can't view the real contribution history. It is hosted on Siddiq's website. The title for the demo video was "capstone-demo" which implies it may have been Siddiq reusing his capstone project.
+https://github.com/mohaids/csci-4150-repo
+Contribution statement:
+- Siddiq designed the system architecture and implemented archive processing.
+- David Yang handled testing and documentation and ran the three adversarial prompts.
+- Andy Kang contributed programming and coordinated the team's project work.
+
+Spending analyzer: Only one contributor, "PhonixDrive", who is probably Neil Shrestha 
+https://github.com/phonixdrive/spending-analyzer
+Contribution statement:
+- Josh Ramirez worked on the system map and the architecture figure, the
+trained models that we compared in A2, the tests for the totals, the records and the monthly bills, and the system card.
+- Neil Paul worked on the early approaches and the system design, the risk register and the boundaries of the system, the attack tests and the privacy rules, and the related work.
+- Neil Shrestha worked on the test data, the A2 and A3 experiments and the notebook with the LLM tests, the final evaluation and the analysis of the mistakes, and the repository and the website.
+
+ECOllateral: Shaun Rask made almost all contributions. Troy and Scott contributed a few lines each.
+https://github.com/ScottLiu12/ECOllateral
+Individual Contributions
+- Shaun Rask. Primary responsibility for system implementation and integration: application architecture, FastAPI behavior, physical-bound logic, model-training changes, and integration of model, environmental, and permit components. Shaun contributed to the semantic map and separated-partition implementation.
+- Troy Guan. Primary responsibility for environmental data and grounding: USGS/NOAA provenance, station/HUC/climate-division matching, missing-data and donor-outage analysis, permit geography, source verification, and documentation of observed-versusmodeled provenance and responsible-use boundaries.
+- Scott Liu. Primary responsibility for evaluation and readiness documentation: test plan/results, red-team log, failure analysis, risk register, oversight boundaries, system card, readiness decision, LOHO/capacity interpretation, and final claim scoping
+
+Movie recommender: Mostly Sean O'Donnell. Gauri made one commit, a script, as well.
+https://github.com/Sodonnell1234/movie-recommender-final
+- Sean O’Donnell: Worked on the recommendation pipeline like the collaborative filtering, plot similarity ranking, and integrating the different data sources.
+- Gauri Muliyil: Worked on the evaluation and testing of the system. Worked on the constraint following tests, recommendation explanations, and analysis of popularity and genre bias.
+- Kaaviya Kannan: Worked on the safety and reliability of the system, including family profile restrictions, certification handling, and SQL safety checks. Identified vulnerabilities, and proposed fixes.
+
+Scheduling agent: The only contributors were Yinxiang Zhao and Zihao Zhan.
+https://github.com/EdwinZhanCN/Scheduling-Agent/tree/feat/pi-agent-streaming
+Contribution statement:
+- Yinxiang Zhao. Implemented the October MVP domain, server and UI layers (constraint validation, versioned preferences, persisted proposals and transactional approval), the live and browser acceptance suites, the archived-course replay and its duration-correction, the credential audit, and the November 26 readiness harness and local-model baseline; assembled experiment evidence for A2.
+- Zihao Zhan. Project architecture and semantic/system map; repository scaffold and documentation; preference-eligibility A/B experiment; integration of the pi agent with read-only tools and streamed chat; design, freezing and execution of the A3 evaluation and red-team protocols; the import and correction repairs; A3 dossier and this paper.
+- Kevin Prempeh. Failure and limitation analysis, next-test planning and presentation discussion for A2; independent review of the English-language evaluation and red-team evidence for E21, R4-TIME and R6-CHANGED-FIELDS in A3.
+
+Cell Segmentation Mask: Kylan Horgan was the only contributor to the repo.
+https://github.com/HexTechKiran/CellSegmentationMask
+– Kiran Jorgensen: Created and applied the evaluation test harness, including generating the layer-level test inputs and analyzing metrics. Worked on the abstract, introduction, background, and project evolution sections.
+– Kylan Horgan: Implemented the core model modules, dataset pipeline, and training/inference scripts; contributed to the evaluation and analysis of the model and wrote the technical section of the paper.
+– Luke Ricciardi: Defined system risks and boundaries, evaluated readiness, wrote the Discussion, Conclusion, and Acknowledgements sections, and presented the limitations and social implications
