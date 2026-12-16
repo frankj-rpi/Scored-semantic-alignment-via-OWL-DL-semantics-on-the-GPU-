@@ -365,6 +365,8 @@ class EngineQueryResult(BackendQueryResult):
     process_memory_peak_bytes: Optional[int] = None
     kgraph_host_bytes: Optional[int] = None
     compiled_dag_estimated_bytes: Optional[int] = None
+    cuda_start_allocated_bytes: Optional[int] = None
+    cuda_start_reserved_bytes: Optional[int] = None
     cuda_peak_allocated_bytes: Optional[int] = None
     cuda_peak_reserved_bytes: Optional[int] = None
     cuda_end_allocated_bytes: Optional[int] = None
@@ -1878,6 +1880,8 @@ def format_engine_timing_breakdown(
     if engine_result.dag_effective_device == "cuda":
         memory_lines.append(
             "      CUDA VRAM: "
+            f"start allocated={_format_bytes(engine_result.cuda_start_allocated_bytes)}, "
+            f"start reserved={_format_bytes(engine_result.cuda_start_reserved_bytes)}, "
             f"peak allocated={_format_bytes(engine_result.cuda_peak_allocated_bytes)}, "
             f"peak reserved={_format_bytes(engine_result.cuda_peak_reserved_bytes)}, "
             f"end allocated={_format_bytes(engine_result.cuda_end_allocated_bytes)}, "
@@ -2977,6 +2981,8 @@ def run_engine_queries(
     process_memory_start_bytes, _process_memory_initial_peak_bytes = _get_process_memory_snapshot()
     cuda_memory_device: Optional[torch.device] = None
     cuda_device_init_elapsed_ms = 0.0
+    cuda_start_allocated_bytes: Optional[int] = None
+    cuda_start_reserved_bytes: Optional[int] = None
     if dag_effective_device == "cuda":
         try:
             cuda_memory_device = torch.device("cuda")
@@ -2984,6 +2990,13 @@ def run_engine_queries(
                 cuda_init_t0 = perf_counter()
                 torch.cuda.init()
                 cuda_device_init_elapsed_ms = (perf_counter() - cuda_init_t0) * 1000.0
+            # Complete prior queued work before resetting this run's peak
+            # counters.  Keep the allocator cache intact, but report its
+            # baseline separately so a benchmark can distinguish cache reuse
+            # from allocations made by the current engine run.
+            torch.cuda.synchronize(cuda_memory_device)
+            cuda_start_allocated_bytes = int(torch.cuda.memory_allocated(cuda_memory_device))
+            cuda_start_reserved_bytes = int(torch.cuda.memory_reserved(cuda_memory_device))
             torch.cuda.reset_peak_memory_stats(cuda_memory_device)
         except Exception:
             cuda_memory_device = None
@@ -4077,6 +4090,8 @@ def run_engine_queries(
         process_memory_peak_bytes=process_memory_peak_bytes,
         kgraph_host_bytes=kgraph_host_bytes,
         compiled_dag_estimated_bytes=None,
+        cuda_start_allocated_bytes=cuda_start_allocated_bytes,
+        cuda_start_reserved_bytes=cuda_start_reserved_bytes,
         cuda_peak_allocated_bytes=cuda_peak_allocated_bytes,
         cuda_peak_reserved_bytes=cuda_peak_reserved_bytes,
         cuda_end_allocated_bytes=cuda_end_allocated_bytes,

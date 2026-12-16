@@ -365,11 +365,40 @@ def _serialize_engine_specifics(engine_result) -> dict:
     total_dag_nodes = sum(stat.num_nodes for stat in dag_stats.values())
     total_dag_edges = sum(stat.num_edges for stat in dag_stats.values())
     max_dag_layers = max((stat.num_layers for stat in dag_stats.values()), default=0)
+    dataset = engine_result.dataset
+    kgraph = dataset.kg if dataset is not None else None
+    score_rows = kgraph.num_nodes if kgraph is not None else None
+    # ``eval_dag_score_matrix`` uses float32 [node, DAG-node] work matrices.
+    # Super-DAG merging can structurally share nodes, so these are deliberately
+    # conservative upper bounds derived from the per-target DAG statistics.
+    max_score_columns_upper = max((stat.num_nodes for stat in dag_stats.values()), default=0)
+    super_dag_max_columns_upper = max_score_columns_upper
+    if engine_result.super_dag_plan is not None:
+        super_dag_max_columns_upper = max(
+            (
+                sum(dag_stats[target].num_nodes for target in group.target_order if target in dag_stats)
+                for group in engine_result.super_dag_plan.groups
+            ),
+            default=super_dag_max_columns_upper,
+        )
+    score_matrix_max_bytes_upper = (
+        score_rows * super_dag_max_columns_upper * 4
+        if score_rows is not None
+        else None
+    )
     return {
         "iterations": engine_result.materialization_iterations,
         "process_memory_peak_bytes": engine_result.process_memory_peak_bytes,
         "kgraph_host_bytes": engine_result.kgraph_host_bytes,
         "compiled_dag_estimated_bytes": engine_result.compiled_dag_estimated_bytes,
+        "kgraph_num_nodes": kgraph.num_nodes if kgraph is not None else None,
+        "kgraph_num_classes": int(kgraph.node_types.shape[1]) if kgraph is not None else None,
+        "kgraph_num_edges": sum(int(neighbors.numel()) for neighbors in kgraph.neighbors_p) if kgraph is not None else None,
+        "dag_score_matrix_rows": score_rows,
+        "dag_score_matrix_max_columns_upper": super_dag_max_columns_upper,
+        "dag_score_matrix_max_bytes_upper": score_matrix_max_bytes_upper,
+        "cuda_start_allocated_bytes": engine_result.cuda_start_allocated_bytes,
+        "cuda_start_reserved_bytes": engine_result.cuda_start_reserved_bytes,
         "cuda_peak_allocated_bytes": engine_result.cuda_peak_allocated_bytes,
         "cuda_peak_reserved_bytes": engine_result.cuda_peak_reserved_bytes,
         "dag_target_count": len(dag_stats),
@@ -956,6 +985,14 @@ def run_paper_benchmark(
                 "process_memory_peak_bytes": [],
                 "kgraph_host_bytes": [],
                 "compiled_dag_estimated_bytes": [],
+                "kgraph_num_nodes": [],
+                "kgraph_num_classes": [],
+                "kgraph_num_edges": [],
+                "dag_score_matrix_rows": [],
+                "dag_score_matrix_max_columns_upper": [],
+                "dag_score_matrix_max_bytes_upper": [],
+                "cuda_start_allocated_bytes": [],
+                "cuda_start_reserved_bytes": [],
                 "cuda_peak_allocated_bytes": [],
                 "cuda_peak_reserved_bytes": [],
                 "dag_target_count": [],
@@ -967,6 +1004,7 @@ def run_paper_benchmark(
             last_timing_groups: Optional[dict] = None
             last_dag_stats_by_target: Optional[dict] = None
             last_timing_breakdown: Optional[str] = None
+            last_engine_memory_metrics: Optional[dict] = None
             last_engine_result = None
 
             for attempt in range(1, k + 1):
@@ -986,6 +1024,22 @@ def run_paper_benchmark(
                         stage_summary = attempt_result["stage_summary"]
                         engine_specifics = attempt_result["engine_specifics"]
                         last_timing_breakdown = attempt_result["timing_breakdown"]
+                        last_engine_memory_metrics = {
+                            key: engine_specifics.get(key)
+                            for key in (
+                                "kgraph_host_bytes",
+                                "kgraph_num_nodes",
+                                "kgraph_num_classes",
+                                "kgraph_num_edges",
+                                "dag_score_matrix_rows",
+                                "dag_score_matrix_max_columns_upper",
+                                "dag_score_matrix_max_bytes_upper",
+                                "cuda_start_allocated_bytes",
+                                "cuda_start_reserved_bytes",
+                                "cuda_peak_allocated_bytes",
+                                "cuda_peak_reserved_bytes",
+                            )
+                        }
 
                         setup_ms = stage_summary["graph_lowering_ms"]
                         reasoning_ms = (
@@ -1071,6 +1125,7 @@ def run_paper_benchmark(
                             "engine_timing_breakdown": last_timing_breakdown,
                             "engine_timing_groups_ms": last_timing_groups,
                             "engine_dag_stats_by_target": last_dag_stats_by_target,
+                            "engine_memory_metrics": last_engine_memory_metrics,
                         },
                     )
                     if status != "ok":
@@ -1198,6 +1253,14 @@ def run_paper_benchmark(
                     "process_memory_peak_bytes_avg": _safe_mean(engine_extra_values["process_memory_peak_bytes"]),
                     "kgraph_host_bytes_avg": _safe_mean(engine_extra_values["kgraph_host_bytes"]),
                     "compiled_dag_estimated_bytes_avg": _safe_mean(engine_extra_values["compiled_dag_estimated_bytes"]),
+                    "kgraph_num_nodes_avg": _safe_mean(engine_extra_values["kgraph_num_nodes"]),
+                    "kgraph_num_classes_avg": _safe_mean(engine_extra_values["kgraph_num_classes"]),
+                    "kgraph_num_edges_avg": _safe_mean(engine_extra_values["kgraph_num_edges"]),
+                    "dag_score_matrix_rows_avg": _safe_mean(engine_extra_values["dag_score_matrix_rows"]),
+                    "dag_score_matrix_max_columns_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_columns_upper"]),
+                    "dag_score_matrix_max_bytes_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_bytes_upper"]),
+                    "cuda_start_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_start_allocated_bytes"]),
+                    "cuda_start_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_start_reserved_bytes"]),
                     "cuda_peak_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_allocated_bytes"]),
                     "cuda_peak_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_reserved_bytes"]),
                     "dag_target_count_avg": _safe_mean(engine_extra_values["dag_target_count"]),
@@ -1224,6 +1287,14 @@ def run_paper_benchmark(
                     "process_memory_peak_bytes_avg",
                     "kgraph_host_bytes_avg",
                     "compiled_dag_estimated_bytes_avg",
+                    "kgraph_num_nodes_avg",
+                    "kgraph_num_classes_avg",
+                    "kgraph_num_edges_avg",
+                    "dag_score_matrix_rows_avg",
+                    "dag_score_matrix_max_columns_upper_avg",
+                    "dag_score_matrix_max_bytes_upper_avg",
+                    "cuda_start_allocated_bytes_avg",
+                    "cuda_start_reserved_bytes_avg",
                     "cuda_peak_allocated_bytes_avg",
                     "cuda_peak_reserved_bytes_avg",
                     "dag_target_count_avg",
