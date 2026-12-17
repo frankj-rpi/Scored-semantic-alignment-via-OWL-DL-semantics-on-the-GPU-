@@ -13888,6 +13888,36 @@ def materialize_positive_sufficient_class_inferences(
                     native_mapping.class_to_idx.get(class_term, native_sufficient_rule_specs.synthetic_helper_class_ids.get(class_term, -1))
                 )
             ]
+        elif target_terms is not None:
+            # An unsupported expression must not force *every* requested
+            # target through the reader compiler.  In particular, a schema
+            # may contain an unsupported upper bound for one target while a
+            # different target has a fully native-safe lower-bound rule.
+            #
+            # Keep the reader dependency closure as the conservative baseline,
+            # then add each independently supported requested target.  The
+            # native dependency closure is intentionally *forward* (it lists
+            # every consequent reachable from shared antecedents), so it is
+            # not a suitable per-target support proof: e.g. the UGStudent
+            # closure also mentions unrelated cardinality targets.  The
+            # reader closure still supplies ordinary prerequisites; this adds
+            # only the native target rule that the reader normalizer cannot
+            # express (such as qualified exact-cardinality's safe >= 1 part).
+            # This deliberately does not replace reader targets, so mixed
+            # schemas retain reader-only consequences as well.
+            native_direct_terms: set[URIRef] = set()
+            for target_term in target_terms:
+                if _native_sufficient_target_is_supported(
+                    native_sufficient_rule_specs,
+                    native_mapping,
+                    target_term,
+                ):
+                    native_direct_terms.add(target_term)
+            if native_direct_terms:
+                target_classes_to_materialize = sorted(
+                    set(target_classes_to_materialize) | native_direct_terms,
+                    key=str,
+                )
     if use_native_gpu_el_loop or fastkg_native_loop_candidate:
         current_data_graph = data_graph
     else:

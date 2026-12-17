@@ -153,6 +153,8 @@ def resolve_konclude_command(command: Optional[str] = None) -> Path:
         else Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / "Konclude.exe"
     )
     if not candidate.is_file():
+        candidate = (Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / "Konclude")
+    if not candidate.is_file():
         raise FileNotFoundError(
             "Konclude confirmation requires its executable. Expected "
             f"{candidate}; use --konclude-command or KONCLUDE_COMMAND to override."
