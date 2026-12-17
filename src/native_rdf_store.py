@@ -27,9 +27,12 @@ _SCHEMA_PREDICATES = {
     OWL.sourceIndividual, OWL.assertionProperty, OWL.targetIndividual, OWL.targetValue,
 }
 
+# ``owl:NamedIndividual(a)`` is an ABox fact, not a schema declaration for
+# lowering purposes: an otherwise isolated declared individual must remain an
+# active node so reflexive properties can materialize ``r(a, a)``.
 _DECLARATION_TYPES = {
     OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty,
-    RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent,
+    RDF.Property, OWL.Restriction, OWL.AllDifferent,
     OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion,
 }
 

@@ -7690,7 +7690,7 @@ def filter_native_abox_to_assertions(native_abox: NativeABox) -> NativeABox:
     # ``Football`` as both a class and an individual: ``Football rdf:type
     # Football`` is an ABox assertion and must survive, whereas ``Football
     # rdf:type owl:Class`` is a declaration and must not enter KGraph.
-    declaration_classes = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.NamedIndividual, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion}
+    declaration_classes = {OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property, OWL.Restriction, OWL.AllDifferent, OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.NegativePropertyAssertion}
     edge_mask = np.asarray(
         [native_abox.mapping.prop_terms[p] not in tbox_props for p in native_abox.edge_prop],
         dtype=bool,
