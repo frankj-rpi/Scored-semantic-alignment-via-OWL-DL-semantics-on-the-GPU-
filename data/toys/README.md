@@ -48,6 +48,15 @@ therefore satisfies the qualified lower bound; Alice's two names are joined by
 fastkg signed lower-bound materializer; neither is permitted to infer
 distinctness from different RDF names alone.
 
+`toy_mixed_native_target_dispatch` is the one documented fastkg-specific
+coverage regression.  Its selected targets include an unrelated unsupported
+upper bound and a functional qualified-exact-cardinality target.  The native
+compiler safely lowers the latter's existential lower-bound consequence,
+whereas the legacy RDFLib sufficient-rule compiler intentionally remains
+incomplete for that shape.  The harness therefore requires the asserted
+native result only for `--data-loader fastkg`; both loaders still share the
+same ontology and external-oracle comparison.
+
 `toy_functional_object_equality` verifies native equality saturation from a
 functional object property: two fillers of one subject are merged, so a type
 assertion on either filler propagates to the other.

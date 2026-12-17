@@ -1,0 +1,35 @@
+@prefix ex: <http://example.org/mixed-native-target-dispatch#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Base a owl:Class .
+ex:Pet a owl:Class .
+
+# The safe positive consequence of exactly one qualified successor is an
+# existential.  The native sufficient-rule compiler lowers that consequence;
+# the reader sufficient-rule compiler deliberately does not.
+ex:QualifiedOwner a owl:Class ;
+    owl:equivalentClass [
+        a owl:Class ;
+        owl:intersectionOf (
+            ex:Base
+            [
+                a owl:Restriction ;
+                owl:onProperty ex:hasPet ;
+                owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+                owl:onClass ex:Pet
+            ]
+        )
+    ] .
+
+# This unrelated upper-bound target is intentionally unsupported by native
+# sufficient lowering.  It must not suppress the native QualifiedOwner DAG.
+ex:UnsupportedUpperBound a owl:Class ;
+    owl:equivalentClass [
+        a owl:Restriction ;
+        owl:onProperty ex:hasPet ;
+        owl:maxQualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+        owl:onClass ex:Pet
+    ] .
+
+ex:hasPet a owl:ObjectProperty, owl:FunctionalProperty .

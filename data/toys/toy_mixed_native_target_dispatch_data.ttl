@@ -1,0 +1,5 @@
+@prefix ex: <http://example.org/mixed-native-target-dispatch#> .
+
+ex:alice a ex:Base ;
+    ex:hasPet ex:pet .
+ex:pet a ex:Pet .
