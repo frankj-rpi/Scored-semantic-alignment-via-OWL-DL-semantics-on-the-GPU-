@@ -16,6 +16,7 @@ import tempfile
 import threading
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+import csv
 from pathlib import Path
 from time import perf_counter
 from typing import Iterable, Sequence
@@ -698,6 +699,8 @@ def main() -> None:
     parser.add_argument("--root", default="data/w3-conformance")
     profiles = ("gpu-el-lite", "gpu-el", "gpu-el-full", "gpu-dl")
     parser.add_argument("--profile", choices=profiles, help="Run a single profile. Defaults to all four.")
+    parser.add_argument("--profiles", nargs="+", choices=profiles, help="Run only the listed profiles.")
+    parser.add_argument("--exclude-case", action="append", default=[], help="Skip this case ID (repeatable).")
     parser.add_argument("--mode", default="stratified")
     parser.add_argument("--data-loader", choices=("rdflib", "fastkg"), default="fastkg")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -721,10 +724,19 @@ def main() -> None:
                         help="Emit a still-running heartbeat at this interval; 0 disables repeated heartbeats.")
     parser.add_argument("--quiet", action="store_true", help="Suppress per-case progress lines on stderr.")
     parser.add_argument("--json-output")
+    parser.add_argument("--csv-output", help="Write per-case coverage, timing, and confirmation counts.")
     args = parser.parse_args()
+    if args.profile and args.profiles:
+        parser.error("Use either --profile or --profiles.")
+    if args.exclude_case:
+        args.case_ids = [case.identifier for case in _load_cases(Path(args.root))
+                         if case.identifier not in args.exclude_case
+                         and (not args.case_ids or case.identifier in args.case_ids)]
+        if not args.case_ids:
+            parser.error("No cases remain after applying case filters.")
     reports = {}
     oracle_cache = {}
-    for profile in (args.profile,) if args.profile else profiles:
+    for profile in (args.profile,) if args.profile else dict.fromkeys(args.profiles or profiles):
         if not args.quiet:
             print(f"[W3] Running {profile} with {args.data_loader}", file=sys.stderr, flush=True)
         summary = run_w3_conformance_harness(oracles=args.oracles, konclude_command=args.konclude_command, root=args.root, profile=profile, _oracle_cache=oracle_cache, mode=args.mode, data_loader=args.data_loader, device=args.device, approved_only=not args.include_unapproved, el_only=args.el_only, limit=args.limit, case_ids=args.case_ids, type_materialization_only=args.type_materialization_only, confirm_engine_positives=args.confirm_engine_positives, confirm_consistency=args.confirm_consistency, oracle_reasoner=args.oracle_reasoner, owlapi_home=args.owlapi_home, timeout_seconds=args.timeout_seconds, progress=not args.quiet, heartbeat_seconds=args.heartbeat_seconds)
@@ -736,6 +748,31 @@ def main() -> None:
     print(json.dumps(payload, indent=2, default=str))
     if args.json_output:
         Path(args.json_output).write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    if args.csv_output:
+        _write_case_csv(Path(args.csv_output), reports, args.oracles)
+
+
+def _write_case_csv(path, reports, oracles):
+    cases = {}
+    fields = ["case", "expected"]
+    for profile, report in reports.items():
+        columns = ("status", "found", "engine_elapsed_ms", "confirmed", "refuted", "unverified")
+        fields.extend(f"{profile}_{column}" for column in columns)
+        for result in report["rows"]:
+            row = cases.setdefault(result["id"], {"case": result["id"]})
+            if "expected" in result:
+                row["expected"] = result["expected"]
+            for column in columns:
+                row[f"{profile}_{column}"] = result.get(column)
+            for oracle, comparison in result.get("oracles", {}).items():
+                for column in ("status", "found", "elapsed_ms"):
+                    row[f"{oracle}_{column}"] = comparison.get(column)
+    for oracle in dict.fromkeys(oracles):
+        fields.extend(f"{oracle}_{column}" for column in ("status", "found", "elapsed_ms"))
+    with path.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(cases.values())
 
 
 def _summary_payload(summary: W3Summary) -> dict:

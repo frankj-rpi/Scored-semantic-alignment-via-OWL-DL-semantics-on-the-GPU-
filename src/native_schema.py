@@ -1405,7 +1405,18 @@ def compile_native_signed_boolean_expression_rules(
                 # needs those direct P(A) -> N(B) consequences to route a
                 # named disjointness fact through a complement equivalence.
                 children = tuple(compile_expr(member) for member in rdf_list(dst))
+                parent = literal(src)
                 for left in children:
+                    member = NativeSignedExpressionLiteral(left, True)
+                    add((member,), parent, "disjoint-union-member")
+                    add(
+                        (parent,) + tuple(
+                            NativeSignedExpressionLiteral(other, False)
+                            for other in children if other != left
+                        ),
+                        member,
+                        "disjoint-union-cover",
+                    )
                     for right in children:
                         if left != right:
                             add(
@@ -1596,6 +1607,8 @@ def compile_native_sufficient_rule_specs(
             return None
         term = mapping.node_terms[expr]
         if isinstance(term, URIRef):
+            if term == OWL.Thing:
+                return (NativeSufficientConditionSpec(kind="top"),)
             datatype = mapping.datatype_to_idx.get(term)
             if datatype is not None:
                 return (NativeSufficientConditionSpec(kind="datatype_constraint", datatype_id=datatype),)
