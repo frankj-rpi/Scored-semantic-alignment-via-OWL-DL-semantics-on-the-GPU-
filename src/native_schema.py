@@ -2004,8 +2004,15 @@ def compile_native_sufficient_rule_specs_to_dag(
         if helper_concrete_ids.get(rule.consequent_class_id, rule.consequent_class_id) == target_class_id
     ]
     if include_atomic_seed:
+        # Antecedents use source IDs. A concrete helper ID can also be the
+        # virtual ID of a different helper when vocabulary was appended.
+        seed_class_id = next(
+            (virtual_id for virtual_id, concrete_id in helper_concrete_ids.items()
+             if concrete_id == target_class_id),
+            target_class_id,
+        )
         antecedents.insert(0, NativeSufficientConditionSpec(
-            kind="atomic_class", class_id=target_class_id,
+            kind="atomic_class", class_id=seed_class_id,
         ))
     if not antecedents:
         raise ValueError(f"No native sufficient-rule antecedents found for class ID {target_class_id}.")

@@ -1501,10 +1501,11 @@ def _collect_consistency_buckets(
     if engine_result.dataset is None or engine_result.scores_by_target is None:
         raise RuntimeError("Engine query run did not return a dataset or scores.")
 
+    merged_graph = _merge_graphs(case.schema_graph, case.data_graph)
     query_plan = None
     if engine_mode != "stratified":
         query_plan = plan_reasoning_preprocessing(
-            engine_result.dataset.ontology_graph,
+            engine_result.dataset.ontology_graph or merged_graph,
             target_classes=case.target_classes,
             materialize_hierarchy=materialize_hierarchy,
             augment_property_domain_range=augment_property_domain_range,
@@ -1515,15 +1516,11 @@ def _collect_consistency_buckets(
                 "mode": engine_mode,
                 "conflict_policy": conflict_policy if engine_mode in {"stratified", "filtered_query"} else None,
             },
-            "loader": {
-                "materialize_hierarchy": vars(engine_result.dataset.preprocessing_plan.materialize_hierarchy),
-                "materialize_atomic_domain_range": vars(engine_result.dataset.preprocessing_plan.materialize_atomic_domain_range),
-                "materialize_horn_safe_domain_range": vars(engine_result.dataset.preprocessing_plan.materialize_horn_safe_domain_range),
-                "materialize_sameas": vars(engine_result.dataset.preprocessing_plan.materialize_sameas),
-                "materialize_reflexive_properties": vars(engine_result.dataset.preprocessing_plan.materialize_reflexive_properties),
-                "materialize_target_roles": vars(engine_result.dataset.preprocessing_plan.materialize_target_roles),
-                "augment_property_domain_range": vars(engine_result.dataset.preprocessing_plan.augment_property_domain_range),
-            },
+            "loader": ({
+                name: vars(decision)
+                for name, decision in vars(engine_result.dataset.preprocessing_plan).items()
+                if hasattr(decision, "__dict__")
+            } if engine_result.dataset.preprocessing_plan is not None else None),
         }
         if query_plan is not None:
             preprocessing_payload["query"] = {
@@ -1545,7 +1542,11 @@ def _collect_consistency_buckets(
                 indent=2,
                 sort_keys=True,
             )
-    preprocessing_text = describe_preprocessing_plan(engine_result.dataset.preprocessing_plan)
+    preprocessing_text = (
+        describe_preprocessing_plan(engine_result.dataset.preprocessing_plan)
+        if engine_result.dataset.preprocessing_plan is not None
+        else "Native dataset did not report an RDFLib preprocessing plan."
+    )
     preprocessing_lines = [preprocessing_text, f"Engine mode: {engine_mode}"]
     if engine_mode in {"stratified", "filtered_query"}:
         preprocessing_lines.append(f"Conflict policy: {conflict_policy}")
@@ -1557,7 +1558,6 @@ def _collect_consistency_buckets(
         )
     preprocessing_summary_text = "\n".join(preprocessing_lines)
 
-    merged_graph = _merge_graphs(case.schema_graph, case.data_graph)
     bucket_graph = engine_result.dataset.ontology_graph or merged_graph
     bucket_stats: Dict[Tuple[str, ...], BucketStats] = {}
     failures: List[ConsistencyFailure] = []
@@ -1591,15 +1591,15 @@ def _collect_consistency_buckets(
         policy_suppressed_assignment_count = (
             raw_positive_assignment_count - policy_emitted_assignment_count
         )
-    elif engine_mode == "filtered_query" and engine_result.filtered_query_result is not None:
-        raw_candidate_assignment_count = engine_result.filtered_query_result.raw_candidate_count
+    elif engine_mode == "filtered_query" and engine_result.filtered_admissibility_result is not None:
+        raw_candidate_assignment_count = engine_result.filtered_admissibility_result.raw_candidate_count
         necessary_condition_retraction_count = (
-            engine_result.filtered_query_result.necessary_retraction_count
+            engine_result.filtered_admissibility_result.necessary_retraction_count
         )
         closure_blocked_retraction_count = (
-            engine_result.filtered_query_result.closure_blocked_retraction_count
+            engine_result.filtered_admissibility_result.closure_blocked_retraction_count
         )
-        final_emitted_assignment_count = engine_result.filtered_query_result.final_emitted_count
+        final_emitted_assignment_count = engine_result.filtered_admissibility_result.final_emitted_count
 
     for target_class in case.target_classes:
         if engine_mode == "stratified":
@@ -1686,8 +1686,8 @@ def _collect_consistency_buckets(
                                     f"blocked={status.blocked}, conflicted={status.conflicted}, "
                                     f"blockers={[str(term) for term in status.blocker_classes]}\n"
                                 )
-                    elif engine_mode == "filtered_query" and engine_result.filtered_query_result is not None:
-                        filtered = engine_result.filtered_query_result
+                    elif engine_mode == "filtered_query" and engine_result.filtered_admissibility_result is not None:
+                        filtered = engine_result.filtered_admissibility_result
                         raw_match = node_term in filtered.raw_members_by_target.get(target_class, set())
                         necessary_match = node_term in filtered.necessary_stable_members_by_target.get(target_class, set())
                         closure_blocked = node_term in filtered.closure_blocked_members_by_target.get(target_class, set())
