@@ -1,0 +1,30 @@
+[00:00:00] Benchmark session 20261217-054653-605131240d starting (40 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:02] Finished ELK preflight.
+[00:00:02] Loading schema for OWL2EL-1 from cache (.cache/rdflib_graphs/736a19f868c8ba38b6abe7493a637e733e4e332d3fdb35d161e61d2ca24f407b.pkl)...
+[00:00:02] Finished loading schema for OWL2EL-1.
+[00:00:02] Loading dataset OWL2EL-1 from cache (.cache/rdflib_graphs/ceb5337c9c49fcebb8b1e954fc3fe5d080105fa41d885ebeb88fc08c4fd35e64.pkl)...
+[00:00:04] Finished loading dataset OWL2EL-1.
+[00:00:07] Completed run 1/40 | OWL2EL-1 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=0.443 s
+[00:00:10] Completed run 2/40 | OWL2EL-1 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.545 s
+[00:00:14] Completed run 3/40 | OWL2EL-1 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.537 s
+[00:00:21] Completed run 4/40 | OWL2EL-1 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=1.226 s
+[00:00:37] Completed run 5/40 | OWL2EL-1 | reasoner | elk | status=OK | avg_total=2.355 s
+[00:00:37] Reusing cached schema graph for OWL2EL-2.
+[00:00:37] Loading dataset OWL2EL-2 from cache (.cache/rdflib_graphs/fe0ff5b882dd573e5c0a1a94150d068e97d582aa462e8b9ead775982a4b6c2b3.pkl)...
+[00:00:41] Finished loading dataset OWL2EL-2.
+[00:00:45] Completed run 6/40 | OWL2EL-2 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=0.559 s
+[00:00:50] Completed run 7/40 | OWL2EL-2 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.767 s
+[00:00:56] Completed run 8/40 | OWL2EL-2 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.902 s
+[00:01:07] Completed run 9/40 | OWL2EL-2 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=2.121 s
+[00:01:32] Completed run 10/40 | OWL2EL-2 | reasoner | elk | status=OK | avg_total=3.182 s
+[00:01:32] Reusing cached schema graph for OWL2EL-5.
+[00:01:32] Loading dataset OWL2EL-5 from cache (.cache/rdflib_graphs/5f68a23311acf03aae49cff6af3df342628a202ad1455f01e3b30f29f79b7fb4.pkl)...
+[00:01:46] Finished loading dataset OWL2EL-5.
+[00:01:56] Completed run 11/40 | OWL2EL-5 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=1.582 s
+[00:02:08] Completed run 12/40 | OWL2EL-5 | engine | gpu-el | cuda | stratified | status=OK | avg_total=2.168 s
+[00:02:22] Completed run 13/40 | OWL2EL-5 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=2.549 s
+[00:02:58] Completed run 14/40 | OWL2EL-5 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=7.069 s
+[00:03:48] Completed run 15/40 | OWL2EL-5 | reasoner | elk | status=OK | avg_total=6.558 s
+[00:03:48] Reusing cached schema graph for OWL2EL-10.
+[00:03:48] Loading dataset OWL2EL-10 from cache (.cache/rdflib_graphs/52cf5bd03e07db48e3d77a693e47b7e1b3b50b7a3707d88e9da620283e492d07.pkl)...

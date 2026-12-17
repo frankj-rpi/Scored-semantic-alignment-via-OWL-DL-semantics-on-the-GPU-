@@ -59,3 +59,9 @@
 [01:38:34] Completed run 38/40 | OWL2EL-200 | engine | gpu-el-full | cuda | stratified | status=TIMEOUT
 [01:44:54] Completed run 39/40 | OWL2EL-200 | engine | gpu-dl | cuda | stratified | status=TIMEOUT
 [01:49:31] Completed run 40/40 | OWL2EL-200 | reasoner | elk | status=TIMEOUT
+[00:00:00] Benchmark session 20261217-054602-538066c516 starting (40 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:02] Finished ELK preflight.
+[00:00:02] Loading schema for OWL2EL-1 from cache (.cache/rdflib_graphs/736a19f868c8ba38b6abe7493a637e733e4e332d3fdb35d161e61d2ca24f407b.pkl)...
+[00:00:02] Finished loading schema for OWL2EL-1.
+[00:00:02] Loading dataset OWL2EL-1 from cache (.cache/rdflib_graphs/ceb5337c9c49fcebb8b1e954fc3fe5d080105fa41d885ebeb88fc08c4fd35e64.pkl)...

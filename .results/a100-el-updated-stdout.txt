@@ -1,0 +1,128 @@
+[00:00:00] Benchmark session 20261217-055201-b316445147 starting (200 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:01] Finished ELK preflight.
+[00:00:01] Loading schema for OWL2EL-1 from cache (.cache/rdflib_graphs/736a19f868c8ba38b6abe7493a637e733e4e332d3fdb35d161e61d2ca24f407b.pkl)...
+[00:00:01] Finished loading schema for OWL2EL-1.
+[00:00:01] Loading dataset OWL2EL-1 from cache (.cache/rdflib_graphs/ceb5337c9c49fcebb8b1e954fc3fe5d080105fa41d885ebeb88fc08c4fd35e64.pkl)...
+[00:00:04] Finished loading dataset OWL2EL-1.
+[00:00:07] Completed run 1/200 | OWL2EL-1 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=0.380 s
+[00:00:10] Completed run 2/200 | OWL2EL-1 | engine | gpu-el-lite | cuda | admissibility | status=OK | avg_total=0.529 s
+[00:00:14] Completed run 3/200 | OWL2EL-1 | engine | gpu-el-lite | cuda | filtered_admissibility | status=OK | avg_total=0.854 s
+[00:00:21] Completed run 4/200 | OWL2EL-1 | engine | gpu-el-lite | cpu | stratified | status=OK | avg_total=0.955 s
+[00:00:31] Completed run 5/200 | OWL2EL-1 | engine | gpu-el-lite | cpu | admissibility | status=OK | avg_total=1.521 s
+[00:00:41] Completed run 6/200 | OWL2EL-1 | engine | gpu-el-lite | cpu | filtered_admissibility | status=OK | avg_total=1.781 s
+[00:00:44] Completed run 7/200 | OWL2EL-1 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.533 s
+[00:00:49] Completed run 8/200 | OWL2EL-1 | engine | gpu-el | cuda | admissibility | status=OK | avg_total=0.706 s
+[00:00:55] Completed run 9/200 | OWL2EL-1 | engine | gpu-el | cuda | filtered_admissibility | status=OK | avg_total=1.036 s
+[00:01:03] Completed run 10/200 | OWL2EL-1 | engine | gpu-el | cpu | stratified | status=OK | avg_total=1.262 s
+[00:01:10] Completed run 11/200 | OWL2EL-1 | engine | gpu-el | cpu | admissibility | status=OK | avg_total=0.947 s
+[00:01:20] Completed run 12/200 | OWL2EL-1 | engine | gpu-el | cpu | filtered_admissibility | status=OK | avg_total=1.694 s
+[00:01:23] Completed run 13/200 | OWL2EL-1 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.549 s
+[00:01:27] Completed run 14/200 | OWL2EL-1 | engine | gpu-el-full | cuda | admissibility | status=OK | avg_total=0.683 s
+[00:01:32] Completed run 15/200 | OWL2EL-1 | engine | gpu-el-full | cuda | filtered_admissibility | status=OK | avg_total=0.987 s
+[00:01:39] Completed run 16/200 | OWL2EL-1 | engine | gpu-el-full | cpu | stratified | status=OK | avg_total=1.041 s
+[00:01:47] Completed run 17/200 | OWL2EL-1 | engine | gpu-el-full | cpu | admissibility | status=OK | avg_total=1.282 s
+[00:01:57] Completed run 18/200 | OWL2EL-1 | engine | gpu-el-full | cpu | filtered_admissibility | status=OK | avg_total=1.814 s
+[00:02:05] Completed run 19/200 | OWL2EL-1 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=1.288 s
+[00:02:16] Completed run 20/200 | OWL2EL-1 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=1.766 s
+[00:02:28] Completed run 21/200 | OWL2EL-1 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=2.378 s
+[00:02:38] Completed run 22/200 | OWL2EL-1 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=1.882 s
+[00:03:06] Completed run 23/200 | OWL2EL-1 | engine | gpu-dl | cpu | admissibility | status=OK | avg_total=5.587 s
+[00:03:26] Completed run 24/200 | OWL2EL-1 | engine | gpu-dl | cpu | filtered_admissibility | status=OK | avg_total=3.745 s
+[00:03:44] Completed run 25/200 | OWL2EL-1 | reasoner | elk | status=OK | avg_total=2.364 s
+[00:03:44] Reusing cached schema graph for OWL2EL-2.
+[00:03:44] Loading dataset OWL2EL-2 from cache (.cache/rdflib_graphs/fe0ff5b882dd573e5c0a1a94150d068e97d582aa462e8b9ead775982a4b6c2b3.pkl)...
+[00:03:48] Finished loading dataset OWL2EL-2.
+[00:03:52] Completed run 26/200 | OWL2EL-2 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=0.565 s
+[00:03:56] Completed run 27/200 | OWL2EL-2 | engine | gpu-el-lite | cuda | admissibility | status=OK | avg_total=0.672 s
+[00:04:02] Completed run 28/200 | OWL2EL-2 | engine | gpu-el-lite | cuda | filtered_admissibility | status=OK | avg_total=1.095 s
+[00:04:10] Completed run 29/200 | OWL2EL-2 | engine | gpu-el-lite | cpu | stratified | status=OK | avg_total=1.223 s
+[00:04:20] Completed run 30/200 | OWL2EL-2 | engine | gpu-el-lite | cpu | admissibility | status=OK | avg_total=1.482 s
+[00:04:31] Completed run 31/200 | OWL2EL-2 | engine | gpu-el-lite | cpu | filtered_admissibility | status=OK | avg_total=1.956 s
+[00:04:35] Completed run 32/200 | OWL2EL-2 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.750 s
+[00:04:41] Completed run 33/200 | OWL2EL-2 | engine | gpu-el | cuda | admissibility | status=OK | avg_total=0.868 s
+[00:04:49] Completed run 34/200 | OWL2EL-2 | engine | gpu-el | cuda | filtered_admissibility | status=OK | avg_total=1.323 s
+[00:04:59] Completed run 35/200 | OWL2EL-2 | engine | gpu-el | cpu | stratified | status=OK | avg_total=1.511 s
+[00:05:09] Completed run 36/200 | OWL2EL-2 | engine | gpu-el | cpu | admissibility | status=OK | avg_total=1.511 s
+[00:05:21] Completed run 37/200 | OWL2EL-2 | engine | gpu-el | cpu | filtered_admissibility | status=OK | avg_total=2.291 s
+[00:05:26] Completed run 38/200 | OWL2EL-2 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.871 s
+[00:05:32] Completed run 39/200 | OWL2EL-2 | engine | gpu-el-full | cuda | admissibility | status=OK | avg_total=1.018 s
+[00:05:42] Completed run 40/200 | OWL2EL-2 | engine | gpu-el-full | cuda | filtered_admissibility | status=OK | avg_total=1.473 s
+[00:05:52] Completed run 41/200 | OWL2EL-2 | engine | gpu-el-full | cpu | stratified | status=OK | avg_total=1.563 s
+[00:06:02] Completed run 42/200 | OWL2EL-2 | engine | gpu-el-full | cpu | admissibility | status=OK | avg_total=1.527 s
+[00:06:12] Completed run 43/200 | OWL2EL-2 | engine | gpu-el-full | cpu | filtered_admissibility | status=OK | avg_total=1.972 s
+[00:06:22] Completed run 44/200 | OWL2EL-2 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=2.035 s
+[00:06:43] Completed run 45/200 | OWL2EL-2 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=4.080 s
+[00:07:04] Completed run 46/200 | OWL2EL-2 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=4.199 s
+[00:07:20] Completed run 47/200 | OWL2EL-2 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=2.933 s
+[00:07:36] Completed run 48/200 | OWL2EL-2 | engine | gpu-dl | cpu | admissibility | status=OK | avg_total=3.120 s
+[00:08:06] Completed run 49/200 | OWL2EL-2 | engine | gpu-dl | cpu | filtered_admissibility | status=OK | avg_total=5.813 s
+[00:08:28] Completed run 50/200 | OWL2EL-2 | reasoner | elk | status=OK | avg_total=3.081 s
+[00:08:28] Reusing cached schema graph for OWL2EL-5.
+[00:08:28] Loading dataset OWL2EL-5 from cache (.cache/rdflib_graphs/5f68a23311acf03aae49cff6af3df342628a202ad1455f01e3b30f29f79b7fb4.pkl)...
+[00:08:44] Finished loading dataset OWL2EL-5.
+[00:08:51] Completed run 51/200 | OWL2EL-5 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=1.321 s
+[00:08:59] Completed run 52/200 | OWL2EL-5 | engine | gpu-el-lite | cuda | admissibility | status=OK | avg_total=1.234 s
+[00:09:12] Completed run 53/200 | OWL2EL-5 | engine | gpu-el-lite | cuda | filtered_admissibility | status=OK | avg_total=2.404 s
+[00:09:22] Completed run 54/200 | OWL2EL-5 | engine | gpu-el-lite | cpu | stratified | status=OK | avg_total=1.962 s
+[00:09:31] Completed run 55/200 | OWL2EL-5 | engine | gpu-el-lite | cpu | admissibility | status=OK | avg_total=1.695 s
+[00:09:55] Completed run 56/200 | OWL2EL-5 | engine | gpu-el-lite | cpu | filtered_admissibility | status=OK | avg_total=4.709 s
+[00:10:07] Completed run 57/200 | OWL2EL-5 | engine | gpu-el | cuda | stratified | status=OK | avg_total=2.133 s
+[00:10:17] Completed run 58/200 | OWL2EL-5 | engine | gpu-el | cuda | admissibility | status=OK | avg_total=1.979 s
+[00:10:32] Completed run 59/200 | OWL2EL-5 | engine | gpu-el | cuda | filtered_admissibility | status=OK | avg_total=3.012 s
+[00:10:46] Completed run 60/200 | OWL2EL-5 | engine | gpu-el | cpu | stratified | status=OK | avg_total=2.734 s
+[00:11:02] Completed run 61/200 | OWL2EL-5 | engine | gpu-el | cpu | admissibility | status=OK | avg_total=2.945 s
+[00:11:28] Completed run 62/200 | OWL2EL-5 | engine | gpu-el | cpu | filtered_admissibility | status=OK | avg_total=5.160 s
+[00:11:41] Completed run 63/200 | OWL2EL-5 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=2.558 s
+[00:11:54] Completed run 64/200 | OWL2EL-5 | engine | gpu-el-full | cuda | admissibility | status=OK | avg_total=2.350 s
+[00:12:13] Completed run 65/200 | OWL2EL-5 | engine | gpu-el-full | cuda | filtered_admissibility | status=OK | avg_total=3.510 s
+[00:12:32] Completed run 66/200 | OWL2EL-5 | engine | gpu-el-full | cpu | stratified | status=OK | avg_total=3.772 s
+[00:12:52] Completed run 67/200 | OWL2EL-5 | engine | gpu-el-full | cpu | admissibility | status=OK | avg_total=3.759 s
+[00:13:22] Completed run 68/200 | OWL2EL-5 | engine | gpu-el-full | cpu | filtered_admissibility | status=OK | avg_total=5.870 s
+[00:13:57] Completed run 69/200 | OWL2EL-5 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=6.870 s
+[00:14:37] Completed run 70/200 | OWL2EL-5 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=8.041 s
+[00:15:54] Completed run 71/200 | OWL2EL-5 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=15.348 s
+[00:17:10] Completed run 72/200 | OWL2EL-5 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=14.954 s
+[00:19:00] Completed run 73/200 | OWL2EL-5 | engine | gpu-dl | cpu | admissibility | status=OK | avg_total=21.821 s
+[00:22:41] Completed run 74/200 | OWL2EL-5 | engine | gpu-dl | cpu | filtered_admissibility | status=OK | avg_total=43.965 s
+[00:23:42] Completed run 75/200 | OWL2EL-5 | reasoner | elk | status=OK | avg_total=8.483 s
+[00:23:42] Reusing cached schema graph for OWL2EL-10.
+[00:23:42] Loading dataset OWL2EL-10 from cache (.cache/rdflib_graphs/52cf5bd03e07db48e3d77a693e47b7e1b3b50b7a3707d88e9da620283e492d07.pkl)...
+[00:24:25] Finished loading dataset OWL2EL-10.
+[00:25:05] Completed run 76/200 | OWL2EL-10 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=7.219 s
+[00:25:27] Completed run 77/200 | OWL2EL-10 | engine | gpu-el-lite | cuda | admissibility | status=OK | avg_total=4.377 s
+[00:26:11] Completed run 78/200 | OWL2EL-10 | engine | gpu-el-lite | cuda | filtered_admissibility | status=OK | avg_total=8.574 s
+[00:28:02] Completed run 79/200 | OWL2EL-10 | engine | gpu-el-lite | cpu | stratified | status=OK | avg_total=22.243 s
+[00:30:09] Completed run 80/200 | OWL2EL-10 | engine | gpu-el-lite | cpu | admissibility | status=OK | avg_total=25.288 s
+[00:33:55] Completed run 81/200 | OWL2EL-10 | engine | gpu-el-lite | cpu | filtered_admissibility | status=OK | avg_total=44.947 s
+[00:34:31] Completed run 82/200 | OWL2EL-10 | engine | gpu-el | cuda | stratified | status=OK | avg_total=6.990 s
+[00:35:02] Completed run 83/200 | OWL2EL-10 | engine | gpu-el | cuda | admissibility | status=OK | avg_total=6.230 s
+[00:35:59] Completed run 84/200 | OWL2EL-10 | engine | gpu-el | cuda | filtered_admissibility | status=OK | avg_total=11.039 s
+[00:39:09] Completed run 85/200 | OWL2EL-10 | engine | gpu-el | cpu | stratified | status=OK | avg_total=37.730 s
+[00:42:02] Completed run 86/200 | OWL2EL-10 | engine | gpu-el | cpu | admissibility | status=OK | avg_total=34.592 s
+[00:48:29] Completed run 87/200 | OWL2EL-10 | engine | gpu-el | cpu | filtered_admissibility | status=OK | avg_total=77.112 s
+[00:49:10] Completed run 88/200 | OWL2EL-10 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=8.084 s
+[00:49:55] Completed run 89/200 | OWL2EL-10 | engine | gpu-el-full | cuda | admissibility | status=OK | avg_total=8.793 s
+[00:50:53] Completed run 90/200 | OWL2EL-10 | engine | gpu-el-full | cuda | filtered_admissibility | status=OK | avg_total=11.289 s
+[00:56:38] Completed run 91/200 | OWL2EL-10 | engine | gpu-el-full | cpu | stratified | status=OK | avg_total=68.769 s
+[01:03:32] Completed run 92/200 | OWL2EL-10 | engine | gpu-el-full | cpu | admissibility | status=OK | avg_total=82.423 s
+[01:12:16] Completed run 93/200 | OWL2EL-10 | engine | gpu-el-full | cpu | filtered_admissibility | status=OK | avg_total=104.572 s
+[01:14:08] Completed run 94/200 | OWL2EL-10 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=22.090 s
+[01:18:07] Completed run 95/200 | OWL2EL-10 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=47.511 s
+[01:24:10] Completed run 96/200 | OWL2EL-10 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=72.328 s
+[01:33:57] Completed run 97/200 | OWL2EL-10 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=117.207 s
+[01:45:58] Completed run 98/200 | OWL2EL-10 | engine | gpu-dl | cpu | admissibility | status=OK | avg_total=143.962 s
+[01:50:16] Completed run 99/200 | OWL2EL-10 | engine | gpu-dl | cpu | filtered_admissibility | status=TIMEOUT
+[01:52:18] Completed run 100/200 | OWL2EL-10 | reasoner | elk | status=OK | avg_total=15.857 s
+[01:52:18] Reusing cached schema graph for OWL2EL-20.
+[01:52:18] Loading dataset OWL2EL-20 from source files (cache miss -> .cache/rdflib_graphs/2a96472c689b990405e744281444e963b6cb33d1c46e42b8b53a210d79fed120.pkl)...
+[01:53:44] Finished loading dataset OWL2EL-20.
+[01:54:53] Completed run 101/200 | OWL2EL-20 | engine | gpu-el-lite | cuda | stratified | status=OK | avg_total=12.321 s
+[01:55:27] Completed run 102/200 | OWL2EL-20 | engine | gpu-el-lite | cuda | admissibility | status=OK | avg_total=6.831 s
+[01:56:39] Completed run 103/200 | OWL2EL-20 | engine | gpu-el-lite | cuda | filtered_admissibility | status=OK | avg_total=13.811 s
+[02:02:27] Completed run 104/200 | OWL2EL-20 | engine | gpu-el-lite | cpu | stratified | status=OK | avg_total=69.275 s
+[02:08:55] Completed run 105/200 | OWL2EL-20 | engine | gpu-el-lite | cpu | admissibility | status=OK | avg_total=77.517 s
+[02:19:21] Completed run 106/200 | OWL2EL-20 | engine | gpu-el-lite | cpu | filtered_admissibility | status=OK | avg_total=124.827 s
+[02:20:31] Completed run 107/200 | OWL2EL-20 | engine | gpu-el | cuda | stratified | status=OK | avg_total=13.740 s
+[02:21:32] Completed run 108/200 | OWL2EL-20 | engine | gpu-el | cuda | admissibility | status=OK | avg_total=11.794 s
+[02:23:01] Completed run 109/200 | OWL2EL-20 | engine | gpu-el | cuda | filtered_admissibility | status=OK | avg_total=17.305 s
