@@ -1,0 +1,1064 @@
+{
+  "selected": 65,
+  "executed": 65,
+  "declined": 0,
+  "errors": 0,
+  "positive_cases": 13,
+  "positive_expected_pairs": 25,
+  "positive_found_pairs": 17,
+  "negative_cases": 2,
+  "negative_violations": 0,
+  "engine_positive_pairs": 21,
+  "confirmed_pairs": 18,
+  "refuted_pairs": 3,
+  "conflict_detected": 1,
+  "conflicts_expected": 11,
+  "rows": [
+    {
+      "id": "bnode2somevaluesfrom",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 1,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 1,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 1,
+      "refuted": 0,
+      "elapsed_ms": 1554.445
+    },
+    {
+      "id": "chain2trans1",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 0,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 1,
+      "elapsed_ms": 10.988
+    },
+    {
+      "id": "DisjointClasses-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 2,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1508.083
+    },
+    {
+      "id": "FS2RDF-different-individuals-2-ar",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1457.992
+    },
+    {
+      "id": "FS2RDF-different-individuals-3-ar",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1468.156
+    },
+    {
+      "id": "FS2RDF-no-builtin-prefixes-ar",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1478.115
+    },
+    {
+      "id": "FS2RDF-same-individual-2-ar",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1444.563
+    },
+    {
+      "id": "New-Feature-AnnotationAnnotations-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1521.552
+    },
+    {
+      "id": "New-Feature-AxiomAnnotations-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1528.173
+    },
+    {
+      "id": "New-Feature-BottomDataProperty-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1508.686
+    },
+    {
+      "id": "New-Feature-BottomObjectProperty-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1472.05
+    },
+    {
+      "id": "New-Feature-Keys-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1588.627
+    },
+    {
+      "id": "New-Feature-Keys-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1609.925
+    },
+    {
+      "id": "New-Feature-Keys-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1655.709
+    },
+    {
+      "id": "New-Feature-Keys-004",
+      "types": [
+        "ProfileIdentificationTest",
+        "NegativeEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1647.474
+    },
+    {
+      "id": "New-Feature-Keys-005",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1637.418
+    },
+    {
+      "id": "New-Feature-Keys-006",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1697.823
+    },
+    {
+      "id": "New-Feature-Keys-007",
+      "types": [
+        "ProfileIdentificationTest",
+        "NegativeEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "negative_entailment",
+      "expected": 0,
+      "found": 0,
+      "forbidden": 1,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 0,
+      "elapsed_ms": 15.793
+    },
+    {
+      "id": "New-Feature-NegativeDataPropertyAssertion-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1587.009
+    },
+    {
+      "id": "New-Feature-NegativeObjectPropertyAssertion-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1472.466
+    },
+    {
+      "id": "New-Feature-ObjectPropertyChain-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1494.545
+    },
+    {
+      "id": "New-Feature-ObjectPropertyChain-BJP-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1460.759
+    },
+    {
+      "id": "New-Feature-ObjectPropertyChain-BJP-004",
+      "types": [
+        "ProfileIdentificationTest",
+        "NegativeEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "negative_entailment",
+      "expected": 0,
+      "found": 0,
+      "forbidden": 1,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 0,
+      "elapsed_ms": 12.67
+    },
+    {
+      "id": "New-Feature-ReflexiveProperty-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1465.938
+    },
+    {
+      "id": "New-Feature-SelfRestriction-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1522.451
+    },
+    {
+      "id": "New-Feature-SelfRestriction-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1424.243
+    },
+    {
+      "id": "owl2-rl-invalid-rightside-somevaluesfrom",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1474.892
+    },
+    {
+      "id": "somevaluesfrom2bnode",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1554.333
+    },
+    {
+      "id": "WebOnt-AnnotationProperty-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1779.905
+    },
+    {
+      "id": "WebOnt-AnnotationProperty-004",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1518.126
+    },
+    {
+      "id": "WebOnt-I4.6-005-Direct",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1635.269
+    },
+    {
+      "id": "WebOnt-I5.26-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1598.022
+    },
+    {
+      "id": "WebOnt-I5.26-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1686.914
+    },
+    {
+      "id": "WebOnt-I5.26-005",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1621.129
+    },
+    {
+      "id": "WebOnt-I5.26-010",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1566.825
+    },
+    {
+      "id": "WebOnt-I5.5-005",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 0,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 1,
+      "elapsed_ms": 20.314
+    },
+    {
+      "id": "WebOnt-I5.8-011",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 2,
+      "found": 0,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 2,
+      "elapsed_ms": 12.88
+    },
+    {
+      "id": "WebOnt-Nothing-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1557.484
+    },
+    {
+      "id": "WebOnt-Ontology-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 4,
+      "found": 4,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 6,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 6,
+      "refuted": 0,
+      "elapsed_ms": 1666.285
+    },
+    {
+      "id": "WebOnt-Restriction-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1600.285
+    },
+    {
+      "id": "WebOnt-Restriction-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": false,
+      "oracle_status": "ok",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1534.605
+    },
+    {
+      "id": "WebOnt-Thing-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "InconsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": null,
+      "oracle_status": "error",
+      "expected_consistent": false,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1563.699
+    },
+    {
+      "id": "WebOnt-Thing-004",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1558.359
+    },
+    {
+      "id": "WebOnt-backwardCompatibleWith-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1469.008
+    },
+    {
+      "id": "WebOnt-differentFrom-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1486.383
+    },
+    {
+      "id": "WebOnt-disjointWith-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 2,
+      "found": 2,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 2,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 2,
+      "refuted": 0,
+      "elapsed_ms": 1571.717
+    },
+    {
+      "id": "WebOnt-disjointWith-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1579.256
+    },
+    {
+      "id": "WebOnt-disjointWith-004",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1593.634
+    },
+    {
+      "id": "WebOnt-disjointWith-005",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1603.864
+    },
+    {
+      "id": "WebOnt-disjointWith-006",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1551.579
+    },
+    {
+      "id": "WebOnt-disjointWith-007",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1552.807
+    },
+    {
+      "id": "WebOnt-disjointWith-008",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1576.125
+    },
+    {
+      "id": "WebOnt-disjointWith-009",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1563.462
+    },
+    {
+      "id": "WebOnt-equivalentClass-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 4,
+      "found": 4,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 6,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 6,
+      "refuted": 0,
+      "elapsed_ms": 1633.92
+    },
+    {
+      "id": "WebOnt-equivalentClass-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 1849.838
+    },
+    {
+      "id": "WebOnt-equivalentClass-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": 0,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 2525.697
+    },
+    {
+      "id": "WebOnt-equivalentClass-008-Direct",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 1,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 1,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 0,
+      "refuted": 1,
+      "elapsed_ms": 2309.382
+    },
+    {
+      "id": "WebOnt-equivalentProperty-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 2,
+      "found": 2,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 2,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 2,
+      "refuted": 0,
+      "elapsed_ms": 2698.296
+    },
+    {
+      "id": "WebOnt-equivalentProperty-002",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 2164.234
+    },
+    {
+      "id": "WebOnt-equivalentProperty-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 2073.555
+    },
+    {
+      "id": "WebOnt-imports-011",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 0,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 1,
+      "elapsed_ms": 30.436
+    },
+    {
+      "id": "WebOnt-miscellaneous-302-Direct",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 2,
+      "found": 2,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 2,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 1,
+      "refuted": 1,
+      "elapsed_ms": 2243.888
+    },
+    {
+      "id": "WebOnt-miscellaneous-303",
+      "types": [
+        "ProfileIdentificationTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "consistency",
+      "conflict_detected": null,
+      "oracle_consistent": true,
+      "oracle_status": "ok",
+      "expected_consistent": true,
+      "note": "conflict counts are supported-fragment observations; only the oracle decides consistency",
+      "elapsed_ms": 2250.101
+    },
+    {
+      "id": "WebOnt-sameAs-001",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 1,
+      "found": 1,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 1,
+      "missing": 0,
+      "confirmation_status": "ok",
+      "confirmed": 0,
+      "refuted": 1,
+      "elapsed_ms": 2256.008
+    },
+    {
+      "id": "WebOnt-someValuesFrom-003",
+      "types": [
+        "ProfileIdentificationTest",
+        "PositiveEntailmentTest",
+        "ConsistencyTest"
+      ],
+      "status": "ok",
+      "kind": "positive_entailment",
+      "expected": 3,
+      "found": 0,
+      "forbidden": 0,
+      "forbidden_hits": 0,
+      "engine_positive": 0,
+      "missing": 3,
+      "elapsed_ms": 66.447
+    }
+  ],
+  "recall": 0.68
+}
