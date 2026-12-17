@@ -943,347 +943,223 @@ def run_paper_benchmark(
     if len(specs_by_data_path) != len(effective_specs):
         raise ValueError("Dataset specifications must have distinct data paths.")
     for dataset_path in (spec.data_path for spec in effective_specs):
-        dataset_runs = runs_by_dataset[dataset_path]
-        if all(run.run_index < start_index for run in dataset_runs):
-            continue
-
-        spec = specs_by_data_path[dataset_path]
-        dataset_name = spec.name
-        schema_key = tuple(spec.schema_paths)
-        cached_schema = schema_cache.get(schema_key)
-        if cached_schema is None:
-            schema_load_source = describe_rdflib_graph_load_source(
-                spec.schema_paths,
-                cache_mode=graph_load_cache,
-                cache_dir=graph_load_cache_dir,
-            )
-            _progress(start_t0, f"Loading schema for {dataset_name} from {schema_load_source}...")
-            schema_graph = load_rdflib_graph(
-                spec.schema_paths,
-                cache_mode=graph_load_cache,
-                cache_dir=graph_load_cache_dir,
-            )
-            tbox_class_count = len(collect_named_class_terms(schema_graph))
-            tbox_property_count = _count_property_terms(schema_graph)
-            schema_cache[schema_key] = (schema_graph, tbox_class_count, tbox_property_count)
-            _progress(start_t0, f"Finished loading schema for {dataset_name}.")
-        else:
-            schema_graph, tbox_class_count, tbox_property_count = cached_schema
-            _progress(start_t0, f"Reusing cached schema graph for {dataset_name}.")
-        data_load_source = describe_rdflib_graph_load_source(
-            dataset_path,
-            cache_mode=graph_load_cache,
-            cache_dir=graph_load_cache_dir,
-        )
-        _progress(start_t0, f"Loading dataset {dataset_name} from {data_load_source}...")
-        data_graph = load_data_graph(dataset_path, data_loader=data_loader)
-        attach_fastkg_native_store_if_available(
-            data_graph,
-            schema_paths=spec.schema_paths,
-            data_paths=[dataset_path],
-            data_loader=data_loader,
-        )
-        _progress(start_t0, f"Finished loading dataset {dataset_name}.")
-
-        resolution = resolve_target_classes(
-            schema_graph=schema_graph,
-            data_graph=data_graph,
-            target_class_specs=DEFAULT_TARGET_SPECS,
-            engine_mode="stratified",
-            include_literals=benchmark_include_literals,
-            include_type_edges=False,
-            materialize_hierarchy=False,
-            augment_property_domain_range=True,
-        )
-        target_terms = resolution.resolved_targets
-        if not target_terms:
-            _progress(start_t0, f"[SKIPPED] No targets resolved for dataset {dataset_name}.")
-            continue
-
-        # The native ABox includes schema-side individuals too.  Use the same
-        # complete input universe for asserted baselines and oracle candidates,
-        # so a schema assertion is never misreported as a novel inference.
-        ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
-        asserted_target_pairs = _collect_asserted_target_pairs(ontology_graph, target_terms)
-        candidate_terms = _collect_candidate_terms(ontology_graph)
-        dataset_triple_count = len(data_graph)
-        abox_individual_count = _count_abox_individuals(data_graph)
-        query_graph, query_class_by_target = build_oracle_query_graph(
-            ontology_graph,
-            target_terms,
-            mode="native",
-        )
-        oracle_discoveries: Dict[str, object] = {}
-        # Confirmation is more expensive than realization. Cache only when a
-        # profile emits the exact same full candidate set, which normally lets
-        # CPU/CUDA repeats share the result without masking divergence.
-        konclude_confirmation_cache: Dict[
-            tuple[str, tuple[tuple[Identifier, URIRef], ...]], object
-        ] = {}
-
-        for run in dataset_runs:
-            if run.run_index < start_index:
+        try: 
+            dataset_runs = runs_by_dataset[dataset_path]
+            if all(run.run_index < start_index for run in dataset_runs):
                 continue
 
-            row_base = {
-                "benchmark_id": benchmark_id,
-                **system_metadata,
-                **({f"dataset_{key}": value for key, value in (spec.metadata or {}).items()}),
-                "run_index": run.run_index,
-                "dataset_name": dataset_name,
-                "schema_paths": json.dumps(list(spec.schema_paths)),
-                "data_path": dataset_path,
-                "target_class_count": len(target_terms),
-                "tbox_class_count": tbox_class_count,
-                "tbox_property_count": tbox_property_count,
-                "node_count": abox_individual_count,
-                "triple_count": dataset_triple_count,
-                "kind": run.kind,
-                "name": run.profile if run.kind == "engine" else run.reasoner,
-                "device": run.device or "cpu",
-                "engine_mode": run.engine_mode or "",
-                "k": k,
-                "timeout_seconds": timeout_seconds,
-            }
+            spec = specs_by_data_path[dataset_path]
+            dataset_name = spec.name
+            schema_key = tuple(spec.schema_paths)
+            cached_schema = schema_cache.get(schema_key)
+            if cached_schema is None:
+                schema_load_source = describe_rdflib_graph_load_source(
+                    spec.schema_paths,
+                    cache_mode=graph_load_cache,
+                    cache_dir=graph_load_cache_dir,
+                )
+                _progress(start_t0, f"Loading schema for {dataset_name} from {schema_load_source}...")
+                schema_graph = load_rdflib_graph(
+                    spec.schema_paths,
+                    cache_mode=graph_load_cache,
+                    cache_dir=graph_load_cache_dir,
+                )
+                tbox_class_count = len(collect_named_class_terms(schema_graph))
+                tbox_property_count = _count_property_terms(schema_graph)
+                schema_cache[schema_key] = (schema_graph, tbox_class_count, tbox_property_count)
+                _progress(start_t0, f"Finished loading schema for {dataset_name}.")
+            else:
+                schema_graph, tbox_class_count, tbox_property_count = cached_schema
+                _progress(start_t0, f"Reusing cached schema graph for {dataset_name}.")
+            data_load_source = describe_rdflib_graph_load_source(
+                dataset_path,
+                cache_mode=graph_load_cache,
+                cache_dir=graph_load_cache_dir,
+            )
+            _progress(start_t0, f"Loading dataset {dataset_name} from {data_load_source}...")
+            data_graph = load_data_graph(dataset_path, data_loader=data_loader)
+            attach_fastkg_native_store_if_available(
+                data_graph,
+                schema_paths=spec.schema_paths,
+                data_paths=[dataset_path],
+                data_loader=data_loader,
+            )
+            _progress(start_t0, f"Finished loading dataset {dataset_name}.")
 
-            status = "ok"
-            error_code = ""
-            attempts_completed = 0
-            total_elapsed_values: List[float] = []
-            setup_values: List[float] = []
-            reasoning_values: List[float] = []
-            retrieval_values: List[float] = []
-            inference_values: List[float] = []
-            engine_stage_values: Dict[str, List[float]] = {
-                "graph_lowering_ms": [],
-                "identity_normalization_ms": [],
-                "engine_preprocessing_ms": [],
-                "engine_iterations_ms": [],
-                "engine_postprocessing_ms": [],
-                "tbox_cacheable_ms": [],
-            }
-            engine_extra_values: Dict[str, List[float]] = {
-                "iterations": [],
-                "process_memory_peak_bytes": [],
-                "kgraph_host_bytes": [],
-                "compiled_dag_estimated_bytes": [],
-                "kgraph_num_nodes": [],
-                "kgraph_num_classes": [],
-                "kgraph_num_edges": [],
-                "dag_score_matrix_rows": [],
-                "dag_score_matrix_max_columns_upper": [],
-                "dag_score_matrix_max_bytes_upper": [],
-                "cuda_start_allocated_bytes": [],
-                "cuda_start_reserved_bytes": [],
-                "cuda_peak_allocated_bytes": [],
-                "cuda_peak_reserved_bytes": [],
-                "dag_target_count": [],
-                "dag_total_nodes": [],
-                "dag_total_edges": [],
-                "dag_max_layers": [],
-                "dag_eval_ms": [],
-            }
-            last_timing_groups: Optional[dict] = None
-            last_dag_stats_by_target: Optional[dict] = None
-            last_timing_breakdown: Optional[str] = None
-            last_engine_memory_metrics: Optional[dict] = None
-            last_engine_result = None
+            resolution = resolve_target_classes(
+                schema_graph=schema_graph,
+                data_graph=data_graph,
+                target_class_specs=DEFAULT_TARGET_SPECS,
+                engine_mode="stratified",
+                include_literals=benchmark_include_literals,
+                include_type_edges=False,
+                materialize_hierarchy=False,
+                augment_property_domain_range=True,
+            )
+            target_terms = resolution.resolved_targets
+            if not target_terms:
+                raise RuntimeError(start_t0, f"No targets resolved for dataset {dataset_name}.")
 
-            for attempt in range(1, k + 1):
-                attempt_t0 = perf_counter()
-                try:
-                    if run.kind == "engine":
-                        attempt_result = _run_engine_attempt(
-                            schema_graph=schema_graph,
-                            data_graph=data_graph,
-                            target_terms=target_terms,
-                            profile=run.profile or "gpu-el",
-                            device=run.device or "cpu",
-                            engine_mode=run.engine_mode or "stratified",
-                        )
-                        engine_result = attempt_result["engine_result"]
-                        last_engine_result = engine_result
-                        stage_summary = attempt_result["stage_summary"]
-                        engine_specifics = attempt_result["engine_specifics"]
-                        last_timing_breakdown = attempt_result["timing_breakdown"]
-                        last_engine_memory_metrics = {
-                            key: engine_specifics.get(key)
-                            for key in (
-                                "kgraph_host_bytes",
-                                "kgraph_num_nodes",
-                                "kgraph_num_classes",
-                                "kgraph_num_edges",
-                                "dag_score_matrix_rows",
-                                "dag_score_matrix_max_columns_upper",
-                                "dag_score_matrix_max_bytes_upper",
-                                "cuda_start_allocated_bytes",
-                                "cuda_start_reserved_bytes",
-                                "cuda_peak_allocated_bytes",
-                                "cuda_peak_reserved_bytes",
+            # The native ABox includes schema-side individuals too.  Use the same
+            # complete input universe for asserted baselines and oracle candidates,
+            # so a schema assertion is never misreported as a novel inference.
+            ontology_graph = aggregate_rdflib_graphs((schema_graph, data_graph))
+            asserted_target_pairs = _collect_asserted_target_pairs(ontology_graph, target_terms)
+            candidate_terms = _collect_candidate_terms(ontology_graph)
+            dataset_triple_count = len(data_graph)
+            abox_individual_count = _count_abox_individuals(data_graph)
+            query_graph, query_class_by_target = build_oracle_query_graph(
+                ontology_graph,
+                target_terms,
+                mode="native",
+            )
+            oracle_discoveries: Dict[str, object] = {}
+            # Confirmation is more expensive than realization. Cache only when a
+            # profile emits the exact same full candidate set, which normally lets
+            # CPU/CUDA repeats share the result without masking divergence.
+            konclude_confirmation_cache: Dict[
+                tuple[str, tuple[tuple[Identifier, URIRef], ...]], object
+            ] = {}
+
+            for run in dataset_runs:
+                if run.run_index < start_index:
+                    continue
+
+                row_base = {
+                    "benchmark_id": benchmark_id,
+                    **system_metadata,
+                    **({f"dataset_{key}": value for key, value in (spec.metadata or {}).items()}),
+                    "run_index": run.run_index,
+                    "dataset_name": dataset_name,
+                    "schema_paths": json.dumps(list(spec.schema_paths)),
+                    "data_path": dataset_path,
+                    "target_class_count": len(target_terms),
+                    "tbox_class_count": tbox_class_count,
+                    "tbox_property_count": tbox_property_count,
+                    "node_count": abox_individual_count,
+                    "triple_count": dataset_triple_count,
+                    "kind": run.kind,
+                    "name": run.profile if run.kind == "engine" else run.reasoner,
+                    "device": run.device or "cpu",
+                    "engine_mode": run.engine_mode or "",
+                    "k": k,
+                    "timeout_seconds": timeout_seconds,
+                }
+
+                status = "ok"
+                error_code = ""
+                attempts_completed = 0
+                total_elapsed_values: List[float] = []
+                setup_values: List[float] = []
+                reasoning_values: List[float] = []
+                retrieval_values: List[float] = []
+                inference_values: List[float] = []
+                engine_stage_values: Dict[str, List[float]] = {
+                    "graph_lowering_ms": [],
+                    "identity_normalization_ms": [],
+                    "engine_preprocessing_ms": [],
+                    "engine_iterations_ms": [],
+                    "engine_postprocessing_ms": [],
+                    "tbox_cacheable_ms": [],
+                }
+                engine_extra_values: Dict[str, List[float]] = {
+                    "iterations": [],
+                    "process_memory_peak_bytes": [],
+                    "kgraph_host_bytes": [],
+                    "compiled_dag_estimated_bytes": [],
+                    "kgraph_num_nodes": [],
+                    "kgraph_num_classes": [],
+                    "kgraph_num_edges": [],
+                    "dag_score_matrix_rows": [],
+                    "dag_score_matrix_max_columns_upper": [],
+                    "dag_score_matrix_max_bytes_upper": [],
+                    "cuda_start_allocated_bytes": [],
+                    "cuda_start_reserved_bytes": [],
+                    "cuda_peak_allocated_bytes": [],
+                    "cuda_peak_reserved_bytes": [],
+                    "dag_target_count": [],
+                    "dag_total_nodes": [],
+                    "dag_total_edges": [],
+                    "dag_max_layers": [],
+                    "dag_eval_ms": [],
+                }
+                last_timing_groups: Optional[dict] = None
+                last_dag_stats_by_target: Optional[dict] = None
+                last_timing_breakdown: Optional[str] = None
+                last_engine_memory_metrics: Optional[dict] = None
+                last_engine_result = None
+
+                for attempt in range(1, k + 1):
+                    attempt_t0 = perf_counter()
+                    try:
+                        if run.kind == "engine":
+                            attempt_result = _run_engine_attempt(
+                                schema_graph=schema_graph,
+                                data_graph=data_graph,
+                                target_terms=target_terms,
+                                profile=run.profile or "gpu-el",
+                                device=run.device or "cpu",
+                                engine_mode=run.engine_mode or "stratified",
                             )
-                        }
+                            engine_result = attempt_result["engine_result"]
+                            last_engine_result = engine_result
+                            stage_summary = attempt_result["stage_summary"]
+                            engine_specifics = attempt_result["engine_specifics"]
+                            last_timing_breakdown = attempt_result["timing_breakdown"]
+                            last_engine_memory_metrics = {
+                                key: engine_specifics.get(key)
+                                for key in (
+                                    "kgraph_host_bytes",
+                                    "kgraph_num_nodes",
+                                    "kgraph_num_classes",
+                                    "kgraph_num_edges",
+                                    "dag_score_matrix_rows",
+                                    "dag_score_matrix_max_columns_upper",
+                                    "dag_score_matrix_max_bytes_upper",
+                                    "cuda_start_allocated_bytes",
+                                    "cuda_start_reserved_bytes",
+                                    "cuda_peak_allocated_bytes",
+                                    "cuda_peak_reserved_bytes",
+                                )
+                            }
 
-                        setup_ms = stage_summary["graph_lowering_ms"]
-                        reasoning_ms = (
-                            stage_summary["identity_normalization_ms"]
-                            + stage_summary["engine_preprocessing_ms"]
-                            + stage_summary["engine_iterations_ms"]
-                            - stage_summary["tbox_cacheable_ms"]
-                        )
-                        retrieval_ms = stage_summary["engine_postprocessing_ms"]
-                        total_elapsed_ms = engine_result.elapsed_ms
-                        new_type_inferences = _count_new_type_pairs(
-                            engine_result.members_by_target,
-                            asserted_target_pairs,
-                        )
+                            setup_ms = stage_summary["graph_lowering_ms"]
+                            reasoning_ms = (
+                                stage_summary["identity_normalization_ms"]
+                                + stage_summary["engine_preprocessing_ms"]
+                                + stage_summary["engine_iterations_ms"]
+                                - stage_summary["tbox_cacheable_ms"]
+                            )
+                            retrieval_ms = stage_summary["engine_postprocessing_ms"]
+                            total_elapsed_ms = engine_result.elapsed_ms
+                            new_type_inferences = _count_new_type_pairs(
+                                engine_result.members_by_target,
+                                asserted_target_pairs,
+                            )
 
-                        total_elapsed_values.append(total_elapsed_ms)
-                        setup_values.append(setup_ms)
-                        reasoning_values.append(reasoning_ms)
-                        retrieval_values.append(retrieval_ms)
-                        inference_values.append(float(new_type_inferences))
-                        for key in engine_stage_values:
-                            engine_stage_values[key].append(float(stage_summary[key]))
-                        for key in engine_extra_values:
-                            if key == "dag_eval_ms":
-                                value = engine_specifics["timing_groups_ms"].get("dag_eval")
-                            else:
-                                value = engine_specifics.get(key)
-                            if value is not None:
-                                engine_extra_values[key].append(float(value))
-                        last_timing_groups = engine_specifics["timing_groups_ms"]
-                        last_dag_stats_by_target = engine_specifics["dag_stats_by_target"]
-
-                        if timeout_seconds > 0 and (total_elapsed_ms / 1000.0) > timeout_seconds:
-                            status = "timeout"
-                            error_code = f"ENGINE_TIMEOUT>{timeout_seconds}s"
-                    else:
-                        backend_result = _run_reasoner_attempt(
-                            backend=run.reasoner or "elk",
-                            query_graph=query_graph,
-                            query_class_by_target=query_class_by_target,
-                            candidate_terms=candidate_terms,
-                            timeout_seconds=timeout_seconds,
-                            owlapi_home=owlapi_home,
-                            elk_classpath=resolved_elk_classpath,
-                            elk_jar=elk_jar,
-                            java_command=java_command,
-                            javac_command=javac_command,
-                        )
-                        total_elapsed_ms = backend_result.elapsed_ms
-                        setup_ms = backend_result.setup_elapsed_ms
-                        reasoning_ms = backend_result.preprocess_elapsed_ms
-                        retrieval_ms = backend_result.postprocess_elapsed_ms
-                        new_type_inferences = _count_new_type_pairs(
-                            backend_result.members_by_target,
-                            asserted_target_pairs,
-                        )
-
-                        if backend_result.status != "ok":
-                            status = "timeout" if backend_result.status == "timeout" else "error"
-                            error_code = backend_result.error or backend_result.status.upper()
-                        elif timeout_seconds > 0 and (total_elapsed_ms / 1000.0) > timeout_seconds:
-                            status = "timeout"
-                            error_code = f"REASONER_TIMEOUT>{timeout_seconds}s"
-                        else:
                             total_elapsed_values.append(total_elapsed_ms)
                             setup_values.append(setup_ms)
                             reasoning_values.append(reasoning_ms)
                             retrieval_values.append(retrieval_ms)
                             inference_values.append(float(new_type_inferences))
+                            for key in engine_stage_values:
+                                engine_stage_values[key].append(float(stage_summary[key]))
+                            for key in engine_extra_values:
+                                if key == "dag_eval_ms":
+                                    value = engine_specifics["timing_groups_ms"].get("dag_eval")
+                                else:
+                                    value = engine_specifics.get(key)
+                                if value is not None:
+                                    engine_extra_values[key].append(float(value))
+                            last_timing_groups = engine_specifics["timing_groups_ms"]
+                            last_dag_stats_by_target = engine_specifics["dag_stats_by_target"]
 
-                    attempts_completed += 1
-                    _append_jsonl(
-                        log_output_path,
-                        {
-                            "benchmark_id": benchmark_id,
-                            "run_index": run.run_index,
-                            "attempt": attempt,
-                            "dataset_name": dataset_name,
-                            "label": run.label,
-                            "status": status,
-                            "error_code": error_code,
-                            "attempt_wall_seconds": perf_counter() - attempt_t0,
-                            "engine_timing_breakdown": last_timing_breakdown,
-                            "engine_timing_groups_ms": last_timing_groups,
-                            "engine_dag_stats_by_target": last_dag_stats_by_target,
-                            "engine_memory_metrics": last_engine_memory_metrics,
-                        },
-                    )
-                    if status != "ok":
-                        break
-                except torch.cuda.OutOfMemoryError as exc:
-                    status = "error"
-                    error_code = "CUDA_OOM"
-                    _append_jsonl(
-                        log_output_path,
-                        {
-                            "benchmark_id": benchmark_id,
-                            "run_index": run.run_index,
-                            "attempt": attempt,
-                            "dataset_name": dataset_name,
-                            "label": run.label,
-                            "status": status,
-                            "error_code": error_code,
-                            "exception": str(exc),
-                            "traceback": traceback.format_exc(),
-                        },
-                    )
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                    break
-                except Exception as exc:
-                    status = "error"
-                    error_code = exc.__class__.__name__
-                    _append_jsonl(
-                        log_output_path,
-                        {
-                            "benchmark_id": benchmark_id,
-                            "run_index": run.run_index,
-                            "attempt": attempt,
-                            "dataset_name": dataset_name,
-                            "label": run.label,
-                            "status": status,
-                            "error_code": error_code,
-                            "exception": str(exc),
-                            "traceback": traceback.format_exc(),
-                        },
-                    )
-                    if torch.cuda.is_available():
-                        torch.cuda.empty_cache()
-                    break
-
-            coverage_columns: dict = {}
-            if run.kind == "engine" and status == "ok" and last_engine_result is not None:
-                for oracle_name in oracles:
-                    oracle_cache_hit = oracle_name in oracle_discoveries
-                    if not oracle_cache_hit:
-                        if oracle_name == "konclude":
-                            _progress(
-                                start_t0,
-                                "Starting Konclude realization for "
-                                f"{dataset_name}: {len(target_terms)} target class(es), "
-                                f"{len(candidate_terms)} candidate individual(s).",
-                            )
-                            oracle_discoveries[oracle_name] = run_konclude_realization_queries(
-                                ontology_graph,
-                                target_terms,
-                                candidate_terms,
-                                owlapi_home=owlapi_home,
-                                konclude_command=konclude_command,
-                                timeout_seconds=timeout_seconds,
-                                progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
-                            )
-                            konclude_result = oracle_discoveries[oracle_name]
-                            _progress(
-                                start_t0,
-                                "Finished Konclude realization for "
-                                f"{dataset_name}: status={konclude_result.status}, "
-                                f"elapsed={konclude_result.elapsed_ms / 1000.0:.3f} s.",
-                            )
+                            if timeout_seconds > 0 and (total_elapsed_ms / 1000.0) > timeout_seconds:
+                                status = "timeout"
+                                error_code = f"ENGINE_TIMEOUT>{timeout_seconds}s"
                         else:
-                            oracle_discoveries[oracle_name] = _run_reasoner_attempt(
-                                backend=oracle_name,
+                            backend_result = _run_reasoner_attempt(
+                                backend=run.reasoner or "elk",
                                 query_graph=query_graph,
                                 query_class_by_target=query_class_by_target,
                                 candidate_terms=candidate_terms,
@@ -1294,110 +1170,237 @@ def run_paper_benchmark(
                                 java_command=java_command,
                                 javac_command=javac_command,
                             )
-                    coverage_columns.update(
-                        _oracle_coverage_columns(
-                            oracle_name=oracle_name,
-                            oracle_result=oracle_discoveries[oracle_name],
-                            oracle_cache_hit=oracle_cache_hit,
-                            engine_members_by_target=last_engine_result.members_by_target,
-                            asserted_pairs=asserted_target_pairs,
-                            ontology_graph=ontology_graph,
-                            timeout_seconds=timeout_seconds,
-                            owlapi_home=owlapi_home,
-                            konclude_command=konclude_command,
-                            konclude_confirmation_limit=konclude_confirmation_limit,
-                            sampling_key=dataset_path,
-                            confirmation_cache=konclude_confirmation_cache,
-                            confirmation_cache_scope=run.profile or "",
-                            progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
+                            total_elapsed_ms = backend_result.elapsed_ms
+                            setup_ms = backend_result.setup_elapsed_ms
+                            reasoning_ms = backend_result.preprocess_elapsed_ms
+                            retrieval_ms = backend_result.postprocess_elapsed_ms
+                            new_type_inferences = _count_new_type_pairs(
+                                backend_result.members_by_target,
+                                asserted_target_pairs,
+                            )
+
+                            if backend_result.status != "ok":
+                                status = "timeout" if backend_result.status == "timeout" else "error"
+                                error_code = backend_result.error or backend_result.status.upper()
+                            elif timeout_seconds > 0 and (total_elapsed_ms / 1000.0) > timeout_seconds:
+                                status = "timeout"
+                                error_code = f"REASONER_TIMEOUT>{timeout_seconds}s"
+                            else:
+                                total_elapsed_values.append(total_elapsed_ms)
+                                setup_values.append(setup_ms)
+                                reasoning_values.append(reasoning_ms)
+                                retrieval_values.append(retrieval_ms)
+                                inference_values.append(float(new_type_inferences))
+
+                        attempts_completed += 1
+                        _append_jsonl(
+                            log_output_path,
+                            {
+                                "benchmark_id": benchmark_id,
+                                "run_index": run.run_index,
+                                "attempt": attempt,
+                                "dataset_name": dataset_name,
+                                "label": run.label,
+                                "status": status,
+                                "error_code": error_code,
+                                "attempt_wall_seconds": perf_counter() - attempt_t0,
+                                "engine_timing_breakdown": last_timing_breakdown,
+                                "engine_timing_groups_ms": last_timing_groups,
+                                "engine_dag_stats_by_target": last_dag_stats_by_target,
+                                "engine_memory_metrics": last_engine_memory_metrics,
+                            },
                         )
-                    )
+                        if status != "ok":
+                            break
+                    except torch.cuda.OutOfMemoryError as exc:
+                        status = "error"
+                        error_code = "CUDA_OOM"
+                        _append_jsonl(
+                            log_output_path,
+                            {
+                                "benchmark_id": benchmark_id,
+                                "run_index": run.run_index,
+                                "attempt": attempt,
+                                "dataset_name": dataset_name,
+                                "label": run.label,
+                                "status": status,
+                                "error_code": error_code,
+                                "exception": str(exc),
+                                "traceback": traceback.format_exc(),
+                            },
+                        )
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                        break
+                    except Exception as exc:
+                        status = "error"
+                        error_code = exc.__class__.__name__
+                        _append_jsonl(
+                            log_output_path,
+                            {
+                                "benchmark_id": benchmark_id,
+                                "run_index": run.run_index,
+                                "attempt": attempt,
+                                "dataset_name": dataset_name,
+                                "label": run.label,
+                                "status": status,
+                                "error_code": error_code,
+                                "exception": str(exc),
+                                "traceback": traceback.format_exc(),
+                            },
+                        )
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                        break
 
-            row = dict(row_base)
-            row.update(coverage_columns)
-            row.update(
-                {
-                    "status": status.upper(),
-                    "error_code": error_code,
-                    "attempts_completed": attempts_completed,
-                    "setup_ms_avg": _safe_mean(setup_values),
-                    "reasoning_ms_avg": _safe_mean(reasoning_values),
-                    "retrieval_ms_avg": _safe_mean(retrieval_values),
-                    "total_elapsed_ms_avg": _safe_mean(total_elapsed_values),
-                    "total_type_inferences_avg": _safe_mean(inference_values),
-                    "graph_lowering_ms_avg": _safe_mean(engine_stage_values["graph_lowering_ms"]),
-                    "identity_normalization_ms_avg": _safe_mean(engine_stage_values["identity_normalization_ms"]),
-                    "engine_preprocessing_ms_avg": _safe_mean(engine_stage_values["engine_preprocessing_ms"]),
-                    "engine_iterations_ms_avg": _safe_mean(engine_stage_values["engine_iterations_ms"]),
-                    "engine_postprocessing_ms_avg": _safe_mean(engine_stage_values["engine_postprocessing_ms"]),
-                    "tbox_cacheable_ms_avg": _safe_mean(engine_stage_values["tbox_cacheable_ms"]),
-                    "iterations_avg": _safe_mean(engine_extra_values["iterations"]),
-                    "process_memory_peak_bytes_avg": _safe_mean(engine_extra_values["process_memory_peak_bytes"]),
-                    "kgraph_host_bytes_avg": _safe_mean(engine_extra_values["kgraph_host_bytes"]),
-                    "compiled_dag_estimated_bytes_avg": _safe_mean(engine_extra_values["compiled_dag_estimated_bytes"]),
-                    "kgraph_num_nodes_avg": _safe_mean(engine_extra_values["kgraph_num_nodes"]),
-                    "kgraph_num_classes_avg": _safe_mean(engine_extra_values["kgraph_num_classes"]),
-                    "kgraph_num_edges_avg": _safe_mean(engine_extra_values["kgraph_num_edges"]),
-                    "dag_score_matrix_rows_avg": _safe_mean(engine_extra_values["dag_score_matrix_rows"]),
-                    "dag_score_matrix_max_columns_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_columns_upper"]),
-                    "dag_score_matrix_max_bytes_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_bytes_upper"]),
-                    "cuda_start_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_start_allocated_bytes"]),
-                    "cuda_start_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_start_reserved_bytes"]),
-                    "cuda_peak_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_allocated_bytes"]),
-                    "cuda_peak_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_reserved_bytes"]),
-                    "dag_target_count_avg": _safe_mean(engine_extra_values["dag_target_count"]),
-                    "dag_total_nodes_avg": _safe_mean(engine_extra_values["dag_total_nodes"]),
-                    "dag_total_edges_avg": _safe_mean(engine_extra_values["dag_total_edges"]),
-                    "dag_max_layers_avg": _safe_mean(engine_extra_values["dag_max_layers"]),
-                    "dag_eval_ms_avg": _safe_mean(engine_extra_values["dag_eval_ms"]),
-                }
-            )
-            if row["status"] != "OK":
-                for key in (
-                    "setup_ms_avg",
-                    "reasoning_ms_avg",
-                    "retrieval_ms_avg",
-                    "total_elapsed_ms_avg",
-                    "total_type_inferences_avg",
-                    "graph_lowering_ms_avg",
-                    "identity_normalization_ms_avg",
-                    "engine_preprocessing_ms_avg",
-                    "engine_iterations_ms_avg",
-                    "engine_postprocessing_ms_avg",
-                    "tbox_cacheable_ms_avg",
-                    "iterations_avg",
-                    "process_memory_peak_bytes_avg",
-                    "kgraph_host_bytes_avg",
-                    "compiled_dag_estimated_bytes_avg",
-                    "kgraph_num_nodes_avg",
-                    "kgraph_num_classes_avg",
-                    "kgraph_num_edges_avg",
-                    "dag_score_matrix_rows_avg",
-                    "dag_score_matrix_max_columns_upper_avg",
-                    "dag_score_matrix_max_bytes_upper_avg",
-                    "cuda_start_allocated_bytes_avg",
-                    "cuda_start_reserved_bytes_avg",
-                    "cuda_peak_allocated_bytes_avg",
-                    "cuda_peak_reserved_bytes_avg",
-                    "dag_target_count_avg",
-                    "dag_total_nodes_avg",
-                    "dag_total_edges_avg",
-                    "dag_max_layers_avg",
-                    "dag_eval_ms_avg",
-                ):
-                    row[key] = None
-            _append_csv_row(csv_output_path, row)
+                coverage_columns: dict = {}
+                if run.kind == "engine" and status == "ok" and last_engine_result is not None:
+                    for oracle_name in oracles:
+                        oracle_cache_hit = oracle_name in oracle_discoveries
+                        if not oracle_cache_hit:
+                            if oracle_name == "konclude":
+                                _progress(
+                                    start_t0,
+                                    "Starting Konclude realization for "
+                                    f"{dataset_name}: {len(target_terms)} target class(es), "
+                                    f"{len(candidate_terms)} candidate individual(s).",
+                                )
+                                oracle_discoveries[oracle_name] = run_konclude_realization_queries(
+                                    ontology_graph,
+                                    target_terms,
+                                    candidate_terms,
+                                    owlapi_home=owlapi_home,
+                                    konclude_command=konclude_command,
+                                    timeout_seconds=timeout_seconds,
+                                    progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
+                                )
+                                konclude_result = oracle_discoveries[oracle_name]
+                                _progress(
+                                    start_t0,
+                                    "Finished Konclude realization for "
+                                    f"{dataset_name}: status={konclude_result.status}, "
+                                    f"elapsed={konclude_result.elapsed_ms / 1000.0:.3f} s.",
+                                )
+                            else:
+                                oracle_discoveries[oracle_name] = _run_reasoner_attempt(
+                                    backend=oracle_name,
+                                    query_graph=query_graph,
+                                    query_class_by_target=query_class_by_target,
+                                    candidate_terms=candidate_terms,
+                                    timeout_seconds=timeout_seconds,
+                                    owlapi_home=owlapi_home,
+                                    elk_classpath=resolved_elk_classpath,
+                                    elk_jar=elk_jar,
+                                    java_command=java_command,
+                                    javac_command=javac_command,
+                                )
+                        coverage_columns.update(
+                            _oracle_coverage_columns(
+                                oracle_name=oracle_name,
+                                oracle_result=oracle_discoveries[oracle_name],
+                                oracle_cache_hit=oracle_cache_hit,
+                                engine_members_by_target=last_engine_result.members_by_target,
+                                asserted_pairs=asserted_target_pairs,
+                                ontology_graph=ontology_graph,
+                                timeout_seconds=timeout_seconds,
+                                owlapi_home=owlapi_home,
+                                konclude_command=konclude_command,
+                                konclude_confirmation_limit=konclude_confirmation_limit,
+                                sampling_key=dataset_path,
+                                confirmation_cache=konclude_confirmation_cache,
+                                confirmation_cache_scope=run.profile or "",
+                                progress=lambda message: _progress(start_t0, f"{dataset_name}: {message}"),
+                            )
+                        )
 
-            summary_bits = [f"{run.run_index}/{total_runs}", dataset_name, run.kind]
-            if run.kind == "engine":
-                summary_bits.extend([run.profile or "", run.device or "", run.engine_mode or ""])
-            else:
-                summary_bits.append(run.reasoner or "")
-            summary_bits.append(f"status={row['status']}")
-            if row["total_elapsed_ms_avg"] is not None:
-                summary_bits.append(f"avg_total={_format_elapsed_seconds(float(row['total_elapsed_ms_avg']))}")
-            _progress(start_t0, "Completed run " + " | ".join(summary_bits))
+                row = dict(row_base)
+                row.update(coverage_columns)
+                row.update(
+                    {
+                        "status": status.upper(),
+                        "error_code": error_code,
+                        "attempts_completed": attempts_completed,
+                        "setup_ms_avg": _safe_mean(setup_values),
+                        "reasoning_ms_avg": _safe_mean(reasoning_values),
+                        "retrieval_ms_avg": _safe_mean(retrieval_values),
+                        "total_elapsed_ms_avg": _safe_mean(total_elapsed_values),
+                        "total_type_inferences_avg": _safe_mean(inference_values),
+                        "graph_lowering_ms_avg": _safe_mean(engine_stage_values["graph_lowering_ms"]),
+                        "identity_normalization_ms_avg": _safe_mean(engine_stage_values["identity_normalization_ms"]),
+                        "engine_preprocessing_ms_avg": _safe_mean(engine_stage_values["engine_preprocessing_ms"]),
+                        "engine_iterations_ms_avg": _safe_mean(engine_stage_values["engine_iterations_ms"]),
+                        "engine_postprocessing_ms_avg": _safe_mean(engine_stage_values["engine_postprocessing_ms"]),
+                        "tbox_cacheable_ms_avg": _safe_mean(engine_stage_values["tbox_cacheable_ms"]),
+                        "iterations_avg": _safe_mean(engine_extra_values["iterations"]),
+                        "process_memory_peak_bytes_avg": _safe_mean(engine_extra_values["process_memory_peak_bytes"]),
+                        "kgraph_host_bytes_avg": _safe_mean(engine_extra_values["kgraph_host_bytes"]),
+                        "compiled_dag_estimated_bytes_avg": _safe_mean(engine_extra_values["compiled_dag_estimated_bytes"]),
+                        "kgraph_num_nodes_avg": _safe_mean(engine_extra_values["kgraph_num_nodes"]),
+                        "kgraph_num_classes_avg": _safe_mean(engine_extra_values["kgraph_num_classes"]),
+                        "kgraph_num_edges_avg": _safe_mean(engine_extra_values["kgraph_num_edges"]),
+                        "dag_score_matrix_rows_avg": _safe_mean(engine_extra_values["dag_score_matrix_rows"]),
+                        "dag_score_matrix_max_columns_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_columns_upper"]),
+                        "dag_score_matrix_max_bytes_upper_avg": _safe_mean(engine_extra_values["dag_score_matrix_max_bytes_upper"]),
+                        "cuda_start_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_start_allocated_bytes"]),
+                        "cuda_start_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_start_reserved_bytes"]),
+                        "cuda_peak_allocated_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_allocated_bytes"]),
+                        "cuda_peak_reserved_bytes_avg": _safe_mean(engine_extra_values["cuda_peak_reserved_bytes"]),
+                        "dag_target_count_avg": _safe_mean(engine_extra_values["dag_target_count"]),
+                        "dag_total_nodes_avg": _safe_mean(engine_extra_values["dag_total_nodes"]),
+                        "dag_total_edges_avg": _safe_mean(engine_extra_values["dag_total_edges"]),
+                        "dag_max_layers_avg": _safe_mean(engine_extra_values["dag_max_layers"]),
+                        "dag_eval_ms_avg": _safe_mean(engine_extra_values["dag_eval_ms"]),
+                    }
+                )
+                if row["status"] != "OK":
+                    for key in (
+                        "setup_ms_avg",
+                        "reasoning_ms_avg",
+                        "retrieval_ms_avg",
+                        "total_elapsed_ms_avg",
+                        "total_type_inferences_avg",
+                        "graph_lowering_ms_avg",
+                        "identity_normalization_ms_avg",
+                        "engine_preprocessing_ms_avg",
+                        "engine_iterations_ms_avg",
+                        "engine_postprocessing_ms_avg",
+                        "tbox_cacheable_ms_avg",
+                        "iterations_avg",
+                        "process_memory_peak_bytes_avg",
+                        "kgraph_host_bytes_avg",
+                        "compiled_dag_estimated_bytes_avg",
+                        "kgraph_num_nodes_avg",
+                        "kgraph_num_classes_avg",
+                        "kgraph_num_edges_avg",
+                        "dag_score_matrix_rows_avg",
+                        "dag_score_matrix_max_columns_upper_avg",
+                        "dag_score_matrix_max_bytes_upper_avg",
+                        "cuda_start_allocated_bytes_avg",
+                        "cuda_start_reserved_bytes_avg",
+                        "cuda_peak_allocated_bytes_avg",
+                        "cuda_peak_reserved_bytes_avg",
+                        "dag_target_count_avg",
+                        "dag_total_nodes_avg",
+                        "dag_total_edges_avg",
+                        "dag_max_layers_avg",
+                        "dag_eval_ms_avg",
+                    ):
+                        row[key] = None
+                _append_csv_row(csv_output_path, row)
 
+                summary_bits = [f"{run.run_index}/{total_runs}", dataset_name, run.kind]
+                if run.kind == "engine":
+                    summary_bits.extend([run.profile or "", run.device or "", run.engine_mode or ""])
+                else:
+                    summary_bits.append(run.reasoner or "")
+                summary_bits.append(f"status={row['status']}")
+                if row["total_elapsed_ms_avg"] is not None:
+                    summary_bits.append(f"avg_total={_format_elapsed_seconds(float(row['total_elapsed_ms_avg']))}")
+                _progress(start_t0, "Completed run " + " | ".join(summary_bits))
+        except Exception as exc:
+            _progress(start_t0, f"[DATASET ERROR] on {dataset_name}: {str(exc)}")
+            _progress(start_t0, f"***SKIPPED DATASET {dataset_name}***")
+            continue
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Long-running benchmark harness for paper-quality measurements.")
