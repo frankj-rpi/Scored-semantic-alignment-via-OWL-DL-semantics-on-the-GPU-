@@ -12,6 +12,7 @@ import java.util.Set;
 
 import org.semanticweb.elk.owlapi.ElkReasonerFactory;
 import org.semanticweb.owlapi.model.ClassExpressionType;
+import org.semanticweb.owlapi.model.AxiomType;
 import org.semanticweb.owlapi.model.OWLClassAssertionAxiom;
 import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.formats.OWLXMLDocumentFormat;
@@ -21,6 +22,8 @@ import org.semanticweb.owlapi.model.OWLClassExpression;
 import org.semanticweb.owlapi.model.OWLDataFactory;
 import org.semanticweb.owlapi.model.OWLNamedIndividual;
 import org.semanticweb.owlapi.model.OWLAxiom;
+import org.semanticweb.owlapi.model.OWLDeclarationAxiom;
+import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyManager;
 import org.semanticweb.owlapi.reasoner.InferenceType;
@@ -123,6 +126,11 @@ public final class OwlapiOracleRunner {
             return;
         }
 
+        if (args.length == 4 && "--split-abox-rdfxml".equals(args[0])) {
+            splitAboxRdfXml(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
+            return;
+        }
+
         if (args.length != 4) {
             System.err.println(
                 "Usage: OwlapiOracleRunner <reasoner> <ontology.owl> <targets.tsv> <candidates.txt>\n"
@@ -130,7 +138,8 @@ public final class OwlapiOracleRunner {
                 + "   or: OwlapiOracleRunner --check-entailments <reasoner> <ontology.owl> <checks.tsv>\n"
                 + "   or: OwlapiOracleRunner --check-assertion-batch <reasoner> <ontology.owl> <checks.tsv>\n"
                 + "   or: OwlapiOracleRunner --export-negated-checks <ontology.rdf> <output-dir> <checks.tsv>\n"
-                + "   or: OwlapiOracleRunner --export-owlxml <ontology.rdf> <output.owl.xml>"
+                + "   or: OwlapiOracleRunner --export-owlxml <ontology.rdf> <output.owl.xml>\n"
+                + "   or: OwlapiOracleRunner --split-abox-rdfxml <input.owl> <schema.rdf> <data.rdf>"
             );
             System.exit(2);
         }
@@ -208,6 +217,35 @@ public final class OwlapiOracleRunner {
         System.out.println("POSTPROCESS_MS\t" + queryElapsedMillis);
 
         reasoner.dispose();
+    }
+
+    private static void splitAboxRdfXml(
+        Path inputPath,
+        Path schemaPath,
+        Path dataPath
+    ) throws Exception {
+        OWLOntologyManager inputManager = OWLManager.createOWLOntologyManager();
+        OWLOntology input = inputManager.loadOntologyFromOntologyDocument(inputPath.toFile());
+        OWLOntologyManager outputManager = OWLManager.createOWLOntologyManager();
+        OWLOntology schema = outputManager.createOntology();
+        OWLOntology data = outputManager.createOntology();
+
+        for (OWLAxiom axiom : input.getAxioms()) {
+            boolean abox = axiom.isOfType(AxiomType.ABoxAxiomTypes);
+            // A declaration of an individual is the only declaration that
+            // establishes an otherwise isolated ABox node (e.g. for a
+            // reflexive-property assertion); keep it with the ABox.
+            if (axiom instanceof OWLDeclarationAxiom) {
+                OWLEntity entity = ((OWLDeclarationAxiom) axiom).getEntity();
+                abox = entity.isOWLNamedIndividual();
+            }
+            outputManager.addAxiom(abox ? data : schema, axiom);
+        }
+        Files.createDirectories(schemaPath.toAbsolutePath().getParent());
+        Files.createDirectories(dataPath.toAbsolutePath().getParent());
+        outputManager.saveOntology(schema, new org.semanticweb.owlapi.formats.RDFXMLDocumentFormat(), IRI.create(schemaPath.toUri()));
+        outputManager.saveOntology(data, new org.semanticweb.owlapi.formats.RDFXMLDocumentFormat(), IRI.create(dataPath.toUri()));
+        System.out.println("SPLIT_OK\t" + input.getAxiomCount() + "\t" + schema.getAxiomCount() + "\t" + data.getAxiomCount());
     }
 
     private static List<AssertionCheck> loadAssertionChecks(Path checksPath) throws Exception {

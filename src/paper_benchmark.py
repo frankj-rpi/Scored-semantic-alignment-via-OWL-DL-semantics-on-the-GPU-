@@ -81,6 +81,22 @@ class PlannedRun:
     reasoner: Optional[str] = None
 
 
+@dataclass(frozen=True)
+class DatasetSpec:
+    """One benchmarkable schema/ABox pair.
+
+    OWL2Bench uses a shared schema across many data files, while converted ORE
+    inputs carry one schema beside each ABox.  Keeping that association here
+    lets the rest of the benchmark runner retain its existing run/oracle
+    orchestration.
+    """
+
+    name: str
+    schema_paths: tuple[str, ...]
+    data_path: str
+    metadata: dict[str, object] | None = None
+
+
 def _now_stamp() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -99,6 +115,36 @@ def _progress(start_t0: float, message: str) -> None:
 
 def _dataset_name(path_text: str) -> str:
     return Path(path_text).stem
+
+
+def _load_dataset_manifest(path_text: str) -> list[DatasetSpec]:
+    """Read the manifest emitted by :mod:`src.ore2015_prepare`."""
+    manifest_path = Path(path_text)
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError(f"Dataset manifest must contain a JSON list: {manifest_path}")
+    specs: list[DatasetSpec] = []
+    for index, item in enumerate(payload, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Dataset manifest entry {index} is not an object.")
+        schema_value, data_value = item.get("schema"), item.get("data")
+        if not isinstance(schema_value, str) or not isinstance(data_value, str):
+            raise ValueError(f"Dataset manifest entry {index} requires string 'schema' and 'data' fields.")
+        schema_path, data_path = Path(schema_value), Path(data_value)
+        if not schema_path.is_file() or not data_path.is_file():
+            raise FileNotFoundError(
+                f"Dataset manifest entry {index} refers to missing schema/data files: "
+                f"{schema_path}, {data_path}"
+            )
+        source = item.get("source")
+        name = Path(str(source)).stem if isinstance(source, str) and source else data_path.parent.name
+        metadata = {key: value for key, value in item.items() if key not in {"schema", "data", "source"}}
+        if source is not None:
+            metadata["source"] = source
+        specs.append(DatasetSpec(name=name, schema_paths=(str(schema_path),), data_path=str(data_path), metadata=metadata))
+    if not specs:
+        raise ValueError(f"Dataset manifest contains no entries: {manifest_path}")
+    return specs
 
 
 def _collect_candidate_terms(data_graph: Graph) -> Set[Identifier]:
@@ -460,6 +506,7 @@ def _build_benchmark_id(
     *,
     schema_paths: Sequence[str],
     dataset_paths: Sequence[str],
+    dataset_specs: Sequence[DatasetSpec] | None,
     k: int,
     reasoners: Sequence[str],
     profiles: Sequence[str],
@@ -472,6 +519,13 @@ def _build_benchmark_id(
     payload = {
         "schema_paths": list(schema_paths),
         "dataset_paths": list(dataset_paths),
+        "dataset_specs": (
+            [
+                {"name": spec.name, "schema_paths": list(spec.schema_paths), "data_path": spec.data_path}
+                for spec in dataset_specs
+            ]
+            if dataset_specs is not None else None
+        ),
         "k": k,
         "reasoners": list(reasoners),
         "profiles": list(profiles),
@@ -487,7 +541,7 @@ def _build_benchmark_id(
 
 
 def _plan_runs(
-    dataset_paths: Sequence[str],
+    dataset_specs: Sequence[DatasetSpec],
     reasoners: Sequence[str],
     profiles: Sequence[str],
     devices: Sequence[str],
@@ -495,8 +549,8 @@ def _plan_runs(
 ) -> List[PlannedRun]:
     runs: List[PlannedRun] = []
     run_index = 1
-    for dataset_index, dataset_path in enumerate(dataset_paths, start=1):
-        dataset_name = _dataset_name(dataset_path)
+    for dataset_index, spec in enumerate(dataset_specs, start=1):
+        dataset_path, dataset_name = spec.data_path, spec.name
         for profile in profiles:
             for device in devices:
                 for engine_mode in engine_modes:
@@ -712,7 +766,7 @@ def _oracle_coverage_columns(
         sampling_key=sampling_key,
     )
     sampling_fingerprint = hashlib.sha256(sampling_key.encode("utf-8")).hexdigest()[:16]
-    if progress is not None:
+    if progress is not None and candidate_count != 0:
         progress(
             "Konclude consistency confirmation: selected "
             f"{len(selected_pairs)}/{candidate_count} DAG-only candidate(s) across "
@@ -730,7 +784,7 @@ def _oracle_coverage_columns(
     )
     if confirmation_cache_hit:
         confirmation = confirmation_cache[confirmation_key]
-        if progress is not None:
+        if progress is not None and candidate_count != 0:
             progress(
                 "Konclude consistency confirmation: reused cached result for an "
                 "identical profile/full candidate set."
@@ -798,15 +852,27 @@ def run_paper_benchmark(
     graph_load_cache: str = "on",
     graph_load_cache_dir: Optional[str] = None,
     data_loader: str = "auto",
+    dataset_specs: Sequence[DatasetSpec] | None = None,
 ) -> None:
     oracles = _dedupe_in_order([oracle.strip().lower() for oracle in oracles])
     unsupported_oracles = set(oracles) - {"elk", "openllet", "hermit", "konclude"}
     if unsupported_oracles:
         raise ValueError("Unsupported coverage oracle(s): " + ", ".join(sorted(unsupported_oracles)))
+    effective_specs = list(dataset_specs) if dataset_specs is not None else [
+        DatasetSpec(
+            name=_dataset_name(dataset_path),
+            schema_paths=tuple(schema_paths),
+            data_path=dataset_path,
+        )
+        for dataset_path in dataset_paths
+    ]
+    if not effective_specs:
+        raise ValueError("At least one dataset specification is required.")
     start_t0 = perf_counter()
     benchmark_id = _build_benchmark_id(
         schema_paths=schema_paths,
         dataset_paths=dataset_paths,
+        dataset_specs=effective_specs,
         k=k,
         reasoners=reasoners,
         profiles=profiles,
@@ -818,7 +884,7 @@ def run_paper_benchmark(
     )
     csv_output_path = Path(csv_path)
     log_output_path = Path(log_path) if log_path is not None else csv_output_path.with_suffix(".log.jsonl")
-    planned_runs = _plan_runs(dataset_paths, reasoners, profiles, devices, engine_modes)
+    planned_runs = _plan_runs(effective_specs, reasoners, profiles, devices, engine_modes)
     total_runs = len(planned_runs)
     system_metadata = _system_metadata()
     benchmark_include_literals = any(
@@ -867,31 +933,43 @@ def run_paper_benchmark(
         # Fail before a long sweep when the optional external executable is absent.
         resolve_konclude_command(konclude_command)
 
-    schema_load_source = describe_rdflib_graph_load_source(
-        schema_paths,
-        cache_mode=graph_load_cache,
-        cache_dir=graph_load_cache_dir,
-    )
-    _progress(start_t0, f"Loading schema graph from {schema_load_source}...")
-    schema_graph = load_rdflib_graph(
-        schema_paths,
-        cache_mode=graph_load_cache,
-        cache_dir=graph_load_cache_dir,
-    )
-    _progress(start_t0, "Finished loading schema graph.")
-    tbox_class_count = len(collect_named_class_terms(schema_graph))
-    tbox_property_count = _count_property_terms(schema_graph)
+    schema_cache: Dict[tuple[str, ...], tuple[Graph, int, int]] = {}
 
     runs_by_dataset: Dict[str, List[PlannedRun]] = {}
     for run in planned_runs:
         runs_by_dataset.setdefault(run.dataset_path, []).append(run)
 
-    for dataset_path in dataset_paths:
+    specs_by_data_path = {spec.data_path: spec for spec in effective_specs}
+    if len(specs_by_data_path) != len(effective_specs):
+        raise ValueError("Dataset specifications must have distinct data paths.")
+    for dataset_path in (spec.data_path for spec in effective_specs):
         dataset_runs = runs_by_dataset[dataset_path]
         if all(run.run_index < start_index for run in dataset_runs):
             continue
 
-        dataset_name = _dataset_name(dataset_path)
+        spec = specs_by_data_path[dataset_path]
+        dataset_name = spec.name
+        schema_key = tuple(spec.schema_paths)
+        cached_schema = schema_cache.get(schema_key)
+        if cached_schema is None:
+            schema_load_source = describe_rdflib_graph_load_source(
+                spec.schema_paths,
+                cache_mode=graph_load_cache,
+                cache_dir=graph_load_cache_dir,
+            )
+            _progress(start_t0, f"Loading schema for {dataset_name} from {schema_load_source}...")
+            schema_graph = load_rdflib_graph(
+                spec.schema_paths,
+                cache_mode=graph_load_cache,
+                cache_dir=graph_load_cache_dir,
+            )
+            tbox_class_count = len(collect_named_class_terms(schema_graph))
+            tbox_property_count = _count_property_terms(schema_graph)
+            schema_cache[schema_key] = (schema_graph, tbox_class_count, tbox_property_count)
+            _progress(start_t0, f"Finished loading schema for {dataset_name}.")
+        else:
+            schema_graph, tbox_class_count, tbox_property_count = cached_schema
+            _progress(start_t0, f"Reusing cached schema graph for {dataset_name}.")
         data_load_source = describe_rdflib_graph_load_source(
             dataset_path,
             cache_mode=graph_load_cache,
@@ -901,7 +979,7 @@ def run_paper_benchmark(
         data_graph = load_data_graph(dataset_path, data_loader=data_loader)
         attach_fastkg_native_store_if_available(
             data_graph,
-            schema_paths=schema_paths,
+            schema_paths=spec.schema_paths,
             data_paths=[dataset_path],
             data_loader=data_loader,
         )
@@ -919,7 +997,8 @@ def run_paper_benchmark(
         )
         target_terms = resolution.resolved_targets
         if not target_terms:
-            raise RuntimeError(f"No targets resolved for dataset {dataset_name}.")
+            _progress(start_t0, f"[SKIPPED] No targets resolved for dataset {dataset_name}.")
+            continue
 
         # The native ABox includes schema-side individuals too.  Use the same
         # complete input universe for asserted baselines and oracle candidates,
@@ -949,8 +1028,11 @@ def run_paper_benchmark(
             row_base = {
                 "benchmark_id": benchmark_id,
                 **system_metadata,
+                **({f"dataset_{key}": value for key, value in (spec.metadata or {}).items()}),
                 "run_index": run.run_index,
                 "dataset_name": dataset_name,
+                "schema_paths": json.dumps(list(spec.schema_paths)),
+                "data_path": dataset_path,
                 "target_class_count": len(target_terms),
                 "tbox_class_count": tbox_class_count,
                 "tbox_property_count": tbox_property_count,
@@ -1319,8 +1401,15 @@ def run_paper_benchmark(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Long-running benchmark harness for paper-quality measurements.")
-    parser.add_argument("--schema", nargs="+", required=True, help="Schema / ontology RDF files.")
-    parser.add_argument("--datasets", nargs="+", required=True, help="Dataset RDF files to benchmark.")
+    parser.add_argument("--schema", nargs="+", help="Shared schema / ontology RDF files (required without --dataset-manifest).")
+    parser.add_argument("--datasets", nargs="+", help="Dataset RDF files to benchmark (required without --dataset-manifest).")
+    parser.add_argument(
+        "--dataset-manifest",
+        help=(
+            "JSON manifest of per-dataset schema/ABox pairs, as emitted by "
+            "src.ore2015_prepare. Mutually exclusive with --schema/--datasets."
+        ),
+    )
     parser.add_argument("--data-loader", choices=["auto", "fastkg", "rdflib"], default="auto")
     parser.add_argument("-k", type=int, required=True, help="Number of repetitions per configuration.")
     parser.add_argument(
@@ -1384,10 +1473,22 @@ def main() -> None:
     profiles = _dedupe_in_order(args.profiles)
     devices = _dedupe_in_order(args.devices)
     engine_modes = _dedupe_in_order(args.engine_modes)
+    if args.dataset_manifest:
+        if args.schema or args.datasets:
+            parser.error("--dataset-manifest cannot be combined with --schema or --datasets.")
+        dataset_specs = _load_dataset_manifest(args.dataset_manifest)
+        schema_paths: Sequence[str] = ()
+        dataset_paths: Sequence[str] = ()
+    else:
+        if not args.schema or not args.datasets:
+            parser.error("Specify both --schema and --datasets, or specify --dataset-manifest.")
+        dataset_specs = None
+        schema_paths = args.schema
+        dataset_paths = args.datasets
 
     run_paper_benchmark(
-        schema_paths=args.schema,
-        dataset_paths=args.datasets,
+        schema_paths=schema_paths,
+        dataset_paths=dataset_paths,
         k=args.k,
         reasoners=args.reasoners,
         profiles=profiles,
@@ -1408,6 +1509,7 @@ def main() -> None:
         graph_load_cache=args.graph_load_cache,
         graph_load_cache_dir=args.graph_load_cache_dir,
         data_loader=args.data_loader,
+        dataset_specs=dataset_specs,
     )
 
 

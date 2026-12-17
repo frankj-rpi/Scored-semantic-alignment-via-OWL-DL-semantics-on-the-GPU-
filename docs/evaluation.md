@@ -41,6 +41,13 @@ It writes:
 
 This is also the main path for the repository's EL validation story, since it is the benchmark surface used to compare the EL-oriented profiles against ELK on OWL2Bench.
 
+For corpora whose ontologies each contain both schema and ABox axioms (such as
+ORE 2015), first create RDF/XML schema/ABox pairs with
+`src.ore2015_prepare`.  Pass its manifest to `--dataset-manifest`; this uses
+the same benchmark, oracle, CSV, and JSONL machinery while preserving the
+schema paired with each ABox.  It is mutually exclusive with the shared
+`--schema` / `--datasets` interface used by OWL2Bench.
+
 ### 2. `src.oracle_compare`
 
 Use this for one-off end-to-end comparisons on a specific ontology/data pair. It is the most useful entry point when you want:
