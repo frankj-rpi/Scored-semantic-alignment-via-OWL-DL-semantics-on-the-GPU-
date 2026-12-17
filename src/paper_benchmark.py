@@ -130,7 +130,12 @@ def _load_dataset_manifest(path_text: str) -> list[DatasetSpec]:
         schema_value, data_value = item.get("schema"), item.get("data")
         if not isinstance(schema_value, str) or not isinstance(data_value, str):
             raise ValueError(f"Dataset manifest entry {index} requires string 'schema' and 'data' fields.")
-        schema_path, data_path = Path(schema_value), Path(data_value)
+        # Preparation may have happened on Windows while benchmarking runs on
+        # Linux.  Manifests intentionally contain repository-relative paths,
+        # so normalize their separator spelling at the boundary instead of
+        # requiring a second conversion pass on the target machine.
+        schema_path = Path(schema_value.replace("\\", "/"))
+        data_path = Path(data_value.replace("\\", "/"))
         if not schema_path.is_file() or not data_path.is_file():
             raise FileNotFoundError(
                 f"Dataset manifest entry {index} refers to missing schema/data files: "
