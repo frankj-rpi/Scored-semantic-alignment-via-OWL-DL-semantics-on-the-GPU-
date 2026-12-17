@@ -283,9 +283,16 @@ def run_native_graph_free_smoke() -> None:
     nominal_result = (
         TensorKG(
             profile="gpu-el-lite",
-            mode="admissibility",
+            # This target depends on the derived ``Selected`` type, so use
+            # the positive materialization mode rather than one-shot
+            # admissibility evaluation.
+            mode="stratified",
             data_loader="fastkg",
             rdf_compatibility="forbid",
+            # EL-Lite intentionally leaves sameAs closure disabled by
+            # default.  This smoke is specifically checking nominal/equality
+            # propagation, so request that optional native pass explicitly.
+            native_materialize_sameas=True,
         )
         .load_files(schema_paths=_SAMEAS_SCHEMA, data_paths=_SAMEAS_DATA)
         .run(targets=["http://example.org/sameas-nominal#LikesSelected"])
@@ -305,8 +312,12 @@ def run_native_graph_free_smoke() -> None:
         .load_files(schema_paths=_SINGLETON_SCHEMA, data_paths=_SINGLETON_DATA)
     )
     singleton_abox = singleton_api.native_dataset.native_abox
+    singleton_mapping = singleton_api.native_dataset.mapping
+    api_anchor = singleton_mapping.node_to_idx[URIRef("http://example.org/singleton-nominal#anchor")]
+    api_obj = singleton_mapping.node_to_idx[URIRef("http://example.org/singleton-nominal#object")]
+    api_prop = singleton_mapping.prop_to_idx[URIRef("http://example.org/singleton-nominal#p")]
     if singleton_abox is None or not any(
-        int(src) == anchor and int(pred) == prop and int(dst) == obj
+        int(src) == api_anchor and int(pred) == api_prop and int(dst) == api_obj
         for src, pred, dst in zip(singleton_abox.edge_src, singleton_abox.edge_prop, singleton_abox.edge_dst)
     ):
         raise AssertionError("public graph-free singleton-nominal equality missed propagated assertion")
@@ -321,9 +332,12 @@ def run_native_graph_free_smoke() -> None:
         .load_files(schema_paths=_HASKEY_SCHEMA, data_paths=_HASKEY_DATA)
     )
     haskey_abox = haskey_api.native_dataset.native_abox
+    haskey_mapping = haskey_api.native_dataset.mapping
+    api_keyed_alias = haskey_mapping.node_to_idx[URIRef("http://example.org/haskey#alias")]
+    api_keyed_object = haskey_mapping.node_to_idx[URIRef("http://example.org/haskey#object")]
+    api_keyed_prop = haskey_mapping.prop_to_idx[URIRef("http://example.org/haskey#p")]
     if haskey_abox is None or not any(
-        int(src) == haskey_dataset.mapping.node_to_idx[URIRef("http://example.org/haskey#alias")]
-        and int(pred) == keyed_prop and int(dst) == keyed_object
+        int(src) == api_keyed_alias and int(pred) == api_keyed_prop and int(dst) == api_keyed_object
         for src, pred, dst in zip(haskey_abox.edge_src, haskey_abox.edge_prop, haskey_abox.edge_dst)
     ):
         raise AssertionError("public graph-free HasKey equality missed propagated assertion")
@@ -337,8 +351,12 @@ def run_native_graph_free_smoke() -> None:
         .load_files(schema_paths=_SINGLETON_SCHEMA, data_paths=_SINGLETON_DATA)
     )
     profile_sameas_abox = profile_sameas.native_dataset.native_abox
+    profile_sameas_mapping = profile_sameas.native_dataset.mapping
+    profile_anchor = profile_sameas_mapping.node_to_idx[URIRef("http://example.org/singleton-nominal#anchor")]
+    profile_obj = profile_sameas_mapping.node_to_idx[URIRef("http://example.org/singleton-nominal#object")]
+    profile_prop = profile_sameas_mapping.prop_to_idx[URIRef("http://example.org/singleton-nominal#p")]
     if profile_sameas_abox is None or not any(
-        int(src) == anchor and int(pred) == prop and int(dst) == obj
+        int(src) == profile_anchor and int(pred) == profile_prop and int(dst) == profile_obj
         for src, pred, dst in zip(profile_sameas_abox.edge_src, profile_sameas_abox.edge_prop, profile_sameas_abox.edge_dst)
     ):
         raise AssertionError("gpu-el profile did not enable graph-free sameAs by default")
@@ -352,9 +370,12 @@ def run_native_graph_free_smoke() -> None:
         .load_files(schema_paths=_HASKEY_SCHEMA, data_paths=_HASKEY_DATA)
     )
     profile_haskey_abox = profile_haskey.native_dataset.native_abox
+    profile_haskey_mapping = profile_haskey.native_dataset.mapping
+    profile_keyed_alias = profile_haskey_mapping.node_to_idx[URIRef("http://example.org/haskey#alias")]
+    profile_keyed_object = profile_haskey_mapping.node_to_idx[URIRef("http://example.org/haskey#object")]
+    profile_keyed_prop = profile_haskey_mapping.prop_to_idx[URIRef("http://example.org/haskey#p")]
     if profile_haskey_abox is None or not any(
-        int(src) == haskey_dataset.mapping.node_to_idx[URIRef("http://example.org/haskey#alias")]
-        and int(pred) == keyed_prop and int(dst) == keyed_object
+        int(src) == profile_keyed_alias and int(pred) == profile_keyed_prop and int(dst) == profile_keyed_object
         for src, pred, dst in zip(profile_haskey_abox.edge_src, profile_haskey_abox.edge_prop, profile_haskey_abox.edge_dst)
     ):
         raise AssertionError("gpu-el-full profile did not enable graph-free HasKey equality by default")

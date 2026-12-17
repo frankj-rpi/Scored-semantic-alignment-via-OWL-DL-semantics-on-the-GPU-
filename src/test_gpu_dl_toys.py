@@ -71,6 +71,11 @@ class ToyCase:
     # under-approximation; these assertions protect deliberately supported
     # compiler paths from silently becoming incomplete.
     required_members_by_mode: Dict[str, Dict[str, Sequence[str]]] | None = None
+    # Rare loader-specific regression requirements.  Keep these exceptional:
+    # a native-only assertion belongs here only when the toy documents a
+    # deliberately more expressive fastkg lowering path than the RDFLib
+    # compatibility compiler.
+    required_members_by_loader_mode: Dict[str, Dict[str, Dict[str, Sequence[str]]]] | None = None
 
 
 class CoverageGrade(str, Enum):
@@ -241,6 +246,24 @@ TOY_CASES: tuple[ToyCase, ...] = (
         target_class_specs=(
             "http://example.org/cardinality-sameas#DistinctPetOwner",
         ),
+    ),
+    ToyCase(
+        name="toy_mixed_native_target_dispatch",
+        schema="data/toys/toy_mixed_native_target_dispatch_schema.ttl",
+        data="data/toys/toy_mixed_native_target_dispatch_data.ttl",
+        target_class_specs=(
+            "http://example.org/mixed-native-target-dispatch#QualifiedOwner",
+            "http://example.org/mixed-native-target-dispatch#UnsupportedUpperBound",
+        ),
+        required_members_by_loader_mode={
+            "fastkg": {
+                "stratified": {
+                    "http://example.org/mixed-native-target-dispatch#QualifiedOwner": (
+                        "http://example.org/mixed-native-target-dispatch#alice",
+                    ),
+                },
+            },
+        },
     ),
     ToyCase(
         name="toy_functional_object_equality",
@@ -591,6 +614,12 @@ def _run_case(
         {} if toy_case.required_members_by_mode is None
         else toy_case.required_members_by_mode.get(mode, {})
     )
+    if toy_case.required_members_by_loader_mode is not None:
+        loader_requirements = toy_case.required_members_by_loader_mode.get(data_loader, {})
+        required_members = {
+            **required_members,
+            **loader_requirements.get(mode, {}),
+        }
     missing_required: List[str] = []
     for class_text, individual_texts in required_members.items():
         target = URIRef(class_text)

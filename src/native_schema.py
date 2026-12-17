@@ -1936,6 +1936,7 @@ def compile_native_sufficient_rule_specs_to_dag(
     schema_maps: NativeSchemaMaps,
     target_class_id: int,
     *,
+    source_node_terms=None,
     include_atomic_seed: bool = True,
     intersection_agg=None,
     cardinality_agg=None,
@@ -1959,6 +1960,12 @@ def compile_native_sufficient_rule_specs_to_dag(
 
     intersection_agg = intersection_agg or IntersectionAgg.MIN
     cardinality_agg = cardinality_agg or CardinalityAgg.STRICT
+    # Sufficient-rule specs retain parser-global node IDs so they can be
+    # cached independently of each compact ABox/KGraph vocabulary.  Most
+    # structural IDs are class/property IDs and have dedicated translation;
+    # nominals must likewise resolve through the source store's node table
+    # before looking them up in the concrete mapping.
+    source_node_terms = mapping.node_terms if source_node_terms is None else source_node_terms
     helper_concrete_ids = {
         virtual_id: mapping.class_to_idx[term]
         for term, virtual_id in rule_specs.synthetic_helper_class_ids.items()
@@ -2067,8 +2074,12 @@ def compile_native_sufficient_rule_specs_to_dag(
         elif condition.kind == "nominal":
             if condition.node_id is None:
                 raise ValueError("Nominal sufficient condition is missing its node ID.")
-            term = mapping.node_terms[condition.node_id]
+            if not 0 <= condition.node_id < len(source_node_terms):
+                raise ValueError("Nominal sufficient condition references an unknown source node ID.")
+            term = source_node_terms[condition.node_id]
             canonical = mapping.sameas_canonical_map.get(term, term)
+            if canonical not in mapping.node_to_idx:
+                raise ValueError("Nominal sufficient condition is absent from the concrete DAG vocabulary.")
             result = new_node(ctype=ConstraintType.NOMINAL, node_idx=mapping.node_to_idx[canonical])
         elif condition.kind == "datatype_constraint":
             result = new_node(

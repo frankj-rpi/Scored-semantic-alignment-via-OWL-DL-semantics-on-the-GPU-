@@ -2926,11 +2926,12 @@ def _load_fastkg_native_runtime_dataset(
     schema_maps = native_schema_maps
     if materialize_atomic_domain_range and materialize_horn_safe_domain_range:
         raise ValueError("Choose either atomic or Horn-safe domain/range materialization in graph-free mode.")
-    # The graph-free path always consults irreflexive-role metadata below to
-    # derive certified distinctness.  Build the shared native schema view even
-    # when no optional mutation pass is enabled; otherwise a plain native load
-    # can dereference ``None`` at the irreflexive-pair checkpoint.
-    if schema_maps is None:
+    # The graph-free path always consults irreflexive-role and AllDifferent
+    # metadata below to construct the certified-distinctness index.  Positive
+    # DAG setup may hand us its lightweight ``NativeRoleSchemaMaps`` cache,
+    # but that deliberately omits these identity/cardinality facts.  Upgrade
+    # it here instead of assuming every caller supplied the full schema view.
+    if schema_maps is None or not hasattr(schema_maps, "irreflexive_properties"):
         from .native_schema import get_native_schema_maps
 
         schema_maps = get_native_schema_maps(
@@ -12649,6 +12650,7 @@ def compile_native_sufficient_class_to_dag(
         rule_specs,
         schema_maps,
         mapping.class_to_idx[target_term],
+        source_node_terms=native_store.abox.mapping.node_terms,
         **kwargs,
     )
 
@@ -13004,7 +13006,12 @@ def evaluate_native_runtime_filtered_admissibility(
     Negative/blocker rechecking is intentionally a separate later stage.
     """
     normalized_targets = [URIRef(str(target)) for target in target_classes]
-    members, _scores, compile_ms, eval_ms = evaluate_native_runtime_targets(
+    # Necessary-condition stabilization may depend on a named or anonymous
+    # sufficient-rule consequence (for example, a singleton nominal reached
+    # through an existential).  Seed it from the native positive fixpoint,
+    # not a one-shot target evaluation, so graph-free filtered admissibility
+    # has the same dependency-materialization contract as stratified EL.
+    members, _scores, compile_ms, eval_ms, _positive_iterations = materialize_native_runtime_sufficient_targets(
         dataset,
         normalized_targets,
         device=device,
