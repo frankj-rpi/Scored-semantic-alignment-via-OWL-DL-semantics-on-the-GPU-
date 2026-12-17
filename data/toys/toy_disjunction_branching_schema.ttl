@@ -6,6 +6,8 @@ ex:Seed a owl:Class .
 ex:Left a owl:Class .
 ex:Right a owl:Class .
 ex:Resolved a owl:Class .
+ex:NotLeft a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:Left ] .
 
 ex:Seed rdfs:subClassOf [
     a owl:Class ;

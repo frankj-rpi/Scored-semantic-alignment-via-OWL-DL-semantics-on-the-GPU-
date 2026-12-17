@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/signed-forall-counterexample-chain#> .
+
+ex:a ex:r ex:b .
+ex:b a ex:B .

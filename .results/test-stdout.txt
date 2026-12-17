@@ -1,0 +1,41 @@
+[00:00:00] Benchmark session 20261216-203713-b8f76bc1f6 starting (24 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:01] Finished ELK preflight.
+[00:00:01] Loading schema graph from cache (.cache\rdflib_graphs\15bd64c706d7219bb3c3afe1e932970bac5691250d4167f628d784a10ec2c81b.pkl)...
+[00:00:01] Finished loading schema graph.
+[00:00:01] Loading dataset OWL2DL-1 from cache (.cache\rdflib_graphs\545b418b6c41140d944bddbd4016e11df64a8e74af8ce76c6e369f21368a456b.pkl)...
+[00:00:04] Finished loading dataset OWL2DL-1.
+[00:00:24] Starting Konclude realization for OWL2DL-1: 23 target class(es), 4528 candidate individual(s).
+[00:01:00] OWL2DL-1: Konclude realization: still running after 30.0 s (180.0 s timeout).
+[00:01:25] Finished Konclude realization for OWL2DL-1: status=ok, elapsed=60.874 s.
+[00:01:25] OWL2DL-1: Konclude consistency confirmation: selected 50/346 DAG-only candidate(s) across 1/1 target class(es) using deterministic target round-robin sampling.
+[00:01:25] OWL2DL-1: Konclude consistency confirmation: preparing 50 assertion check(s), each limited to 180.0 s.
+[00:02:19] OWL2DL-1: Konclude consistency confirmation: generated negated-check ontologies.
+[00:02:19] OWL2DL-1: Konclude consistency confirmation: starting check 1/50 (confirmed=0, refuted=0, timeouts=0, errors=0).
+[00:02:38] OWL2DL-1: Konclude consistency confirmation: starting check 10/50 (confirmed=9, refuted=0, timeouts=0, errors=0).
+[00:03:02] OWL2DL-1: Konclude consistency confirmation: starting check 20/50 (confirmed=19, refuted=0, timeouts=0, errors=0).
+[00:03:27] OWL2DL-1: Konclude consistency confirmation: starting check 30/50 (confirmed=29, refuted=0, timeouts=0, errors=0).
+[00:03:51] OWL2DL-1: Konclude consistency confirmation: starting check 40/50 (confirmed=39, refuted=0, timeouts=0, errors=0).
+[00:04:17] OWL2DL-1: Konclude consistency confirmation: starting check 50/50 (confirmed=49, refuted=0, timeouts=0, errors=0).
+[00:04:19] OWL2DL-1: Konclude consistency confirmation: completed 50/50 checks (confirmed=50, refuted=0, timeouts=0, errors=0).
+[00:04:19] Completed run 1/24 | OWL2DL-1 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=4.119 s
+[00:04:48] OWL2DL-1: Konclude consistency confirmation: selected 50/346 DAG-only candidate(s) across 1/1 target class(es) using deterministic target round-robin sampling.
+[00:04:48] OWL2DL-1: Konclude consistency confirmation: reused cached result for an identical profile/full candidate set.
+[00:04:48] Completed run 2/24 | OWL2DL-1 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=5.627 s
+[00:05:31] Completed run 3/24 | OWL2DL-1 | reasoner | elk | status=OK | avg_total=7.627 s
+[00:05:31] Loading dataset OWL2DL-2 from source files (cache miss -> .cache\rdflib_graphs\e7ba7f9786fdf1221eba4e131bd1ba470c26c1cde6a80116e86b40b60b30d809.pkl)...
+[00:05:39] Finished loading dataset OWL2DL-2.
+[00:06:24] Starting Konclude realization for OWL2DL-2: 23 target class(es), 8029 candidate individual(s).
+[00:07:04] OWL2DL-2: Konclude realization: still running after 30.0 s (180.0 s timeout).
+[00:07:34] OWL2DL-2: Konclude realization: still running after 60.0 s (180.0 s timeout).
+[00:08:04] OWL2DL-2: Konclude realization: still running after 90.0 s (180.0 s timeout).
+[00:08:34] OWL2DL-2: Konclude realization: still running after 120.0 s (180.0 s timeout).
+[00:09:04] OWL2DL-2: Konclude realization: still running after 150.0 s (180.0 s timeout).
+[00:09:34] OWL2DL-2: Konclude realization: still running after 180.0 s (180.0 s timeout).
+[00:09:34] Finished Konclude realization for OWL2DL-2: status=timeout, elapsed=189.989 s.
+[00:09:34] Completed run 4/24 | OWL2DL-2 | engine | gpu-dl | cpu | stratified | status=OK | avg_total=8.923 s
+[00:10:08] Completed run 5/24 | OWL2DL-2 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=6.821 s
+[00:11:08] Completed run 6/24 | OWL2DL-2 | reasoner | elk | status=OK | avg_total=10.113 s
+[00:11:08] Loading dataset OWL2DL-5 from source files (cache miss -> .cache\rdflib_graphs\86b11d21f64e21c58465785f566c2e963610bbf634cf186a50603f94a9d833f0.pkl)...
+[00:11:30] Finished loading dataset OWL2DL-5.
+[00:13:18] Starting Konclude realization for OWL2DL-5: 23 target class(es), 24033 candidate individual(s).

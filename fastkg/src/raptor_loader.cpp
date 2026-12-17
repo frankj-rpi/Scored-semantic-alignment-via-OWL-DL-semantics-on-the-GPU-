@@ -21,6 +21,8 @@ static constexpr std::string_view RDF_LANG_STRING =
     "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
 static constexpr std::string_view XSD_STRING =
     "http://www.w3.org/2001/XMLSchema#string";
+static constexpr std::string_view XSD_NS =
+    "http://www.w3.org/2001/XMLSchema#";
 static constexpr std::string_view RDF_NS =
     "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 static constexpr std::string_view RDFS_NS =
@@ -92,6 +94,25 @@ static double parse_numeric_or_nan(const std::string& lexical) {
     return std::numeric_limits<double>::quiet_NaN();
 }
 
+// Literal metadata is a typed feature, not a lexical heuristic.  In
+// particular, ``\"123\"^^xsd:string`` is a string and must not enter a
+// numeric datatype-facet comparison merely because std::stod accepts it.
+// Keep this set aligned with ontology_parse._NUMERIC_XSD_TYPES.
+static bool is_numeric_xsd_datatype(std::string_view datatype) {
+    static const std::set<std::string_view> numeric_local_names = {
+        "integer", "int", "long", "short", "byte",
+        "nonNegativeInteger", "nonPositiveInteger", "positiveInteger",
+        "negativeInteger", "unsignedLong", "unsignedInt", "unsignedShort",
+        "unsignedByte", "decimal", "float", "double",
+    };
+    if (datatype.size() <= XSD_NS.size() ||
+        datatype.compare(0, XSD_NS.size(), XSD_NS) != 0) {
+        return false;
+    }
+    return numeric_local_names.find(datatype.substr(XSD_NS.size())) !=
+        numeric_local_names.end();
+}
+
 // RDF terms must be interned by their RDF identity, not merely their lexical
 // spelling: the URI <urn:x> and literal "urn:x" are distinct nodes, as are
 // literals with different language/datatype annotations.  N-Triples is a
@@ -153,23 +174,28 @@ static int32_t intern_object_node(LoaderState& st, raptor_term* object) {
 
     if (object && object->type == RAPTOR_TERM_TYPE_LITERAL) {
         int32_t datatype_id = -1;
+        std::string datatype;
 
         if (object->value.literal.language) {
-            datatype_id = st.datatype_interner.intern("<" + std::string(RDF_LANG_STRING) + ">");
+            datatype = std::string(RDF_LANG_STRING);
+            datatype_id = st.datatype_interner.intern("<" + datatype + ">");
         } else if (object->value.literal.datatype) {
-            std::string datatype =
+            datatype =
                 reinterpret_cast<const char*>(
                     raptor_uri_as_string(object->value.literal.datatype)
                 );
             datatype_id = st.datatype_interner.intern("<" + datatype + ">");
         } else {
-            datatype_id = st.datatype_interner.intern("<" + std::string(XSD_STRING) + ">");
+            datatype = std::string(XSD_STRING);
+            datatype_id = st.datatype_interner.intern("<" + datatype + ">");
         }
 
         st.literal_datatype_idx[node_id] = datatype_id;
-        st.literal_numeric_value[node_id] = parse_numeric_or_nan(
-            reinterpret_cast<const char*>(object->value.literal.string)
-        );
+        if (is_numeric_xsd_datatype(datatype)) {
+            st.literal_numeric_value[node_id] = parse_numeric_or_nan(
+                reinterpret_cast<const char*>(object->value.literal.string)
+            );
+        }
     }
 
     return node_id;

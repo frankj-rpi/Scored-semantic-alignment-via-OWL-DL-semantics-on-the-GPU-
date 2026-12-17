@@ -2926,25 +2926,18 @@ def _load_fastkg_native_runtime_dataset(
     schema_maps = native_schema_maps
     if materialize_atomic_domain_range and materialize_horn_safe_domain_range:
         raise ValueError("Choose either atomic or Horn-safe domain/range materialization in graph-free mode.")
-    if (
-        materialize_hierarchy
-        or materialize_reflexive_properties
-        or materialize_atomic_domain_range
-        or materialize_horn_safe_domain_range
-        or materialize_sameas
-        or materialize_haskey_equality
-    ):
-        # The schema reader and the ABox share fastkg's global IDs.  Keep the
-        # graph-free mutations wholly numeric: no RDF term map or
-        # compatibility Graph is needed to apply either pass.
-        if schema_maps is None:
-            from .native_schema import get_native_schema_maps
+    # The graph-free path always consults irreflexive-role metadata below to
+    # derive certified distinctness.  Build the shared native schema view even
+    # when no optional mutation pass is enabled; otherwise a plain native load
+    # can dereference ``None`` at the irreflexive-pair checkpoint.
+    if schema_maps is None:
+        from .native_schema import get_native_schema_maps
 
-            schema_maps = get_native_schema_maps(
-                store,
-                schema_file_ids=schema_file_ids,
-                include_negative=False,
-            )
+        schema_maps = get_native_schema_maps(
+            store,
+            schema_file_ids=schema_file_ids,
+            include_negative=False,
+        )
     if materialize_hierarchy:
         t0 = perf_counter()
         native_abox = _materialize_native_abox_hierarchy_ids(
@@ -3044,6 +3037,7 @@ def _load_fastkg_native_runtime_dataset(
                 singleton_nominals=singleton_nominals,
                 has_key_axioms=has_key_axioms,
                 functional_object_property_ids=schema_maps.functional_properties,
+                inverse_functional_object_property_ids=schema_maps.inverse_functional_properties,
                 all_different_pairs=tuple(schema_maps.all_different_pairs) + irreflexive_pairs,
                 # The reference HasKey closure starts from asserted sameAs
                 # components as well.  Do the same whenever either identity
@@ -3971,6 +3965,7 @@ def materialize_sameas_closure(
     Supported equality sources:
     - explicit `owl:sameAs`
     - singleton nominal consequences of the form `A ⊑ {a}` / `A ≡ {a}`
+    - functional and inverse-functional object-property collisions
 
     This preserves original node identities and expands facts across each
     discovered equivalence class, rather than collapsing nodes to a single
@@ -4047,6 +4042,39 @@ def _materialize_sameas_closure_in_place(
                     continue
                 union_find.add(singleton_member)
                 union_find.union(subj, singleton_member)
+
+    functional_properties = {
+        prop
+        for prop, _pred, _kind in ontology_graph.triples((None, RDF.type, OWL.FunctionalProperty))
+        if isinstance(prop, URIRef)
+    }
+    inverse_functional_properties = {
+        prop
+        for prop, _pred, _kind in ontology_graph.triples((None, RDF.type, OWL.InverseFunctionalProperty))
+        if isinstance(prop, URIRef)
+    }
+    if functional_properties or inverse_functional_properties:
+        functional_values: Dict[Tuple[Identifier, URIRef], List[Identifier]] = defaultdict(list)
+        inverse_functional_subjects: Dict[Tuple[URIRef, Identifier], List[Identifier]] = defaultdict(list)
+        for subj, prop, obj in materialized:
+            if not isinstance(prop, URIRef) or isinstance(subj, Literal) or isinstance(obj, Literal):
+                continue
+            if prop in functional_properties:
+                functional_values[(subj, prop)].append(obj)
+            if prop in inverse_functional_properties:
+                inverse_functional_subjects[(prop, obj)].append(subj)
+        for values in functional_values.values():
+            for other in values[1:]:
+                if not _has_differentfrom_pair(materialized, values[0], other):
+                    union_find.add(values[0])
+                    union_find.add(other)
+                    union_find.union(values[0], other)
+        for subjects in inverse_functional_subjects.values():
+            for other in subjects[1:]:
+                if not _has_differentfrom_pair(materialized, subjects[0], other):
+                    union_find.add(subjects[0])
+                    union_find.add(other)
+                    union_find.union(subjects[0], other)
 
     if has_key_axioms:
         key_subjects: set[Identifier] = set()
@@ -7342,6 +7370,7 @@ def _materialize_native_abox_sameas_ids(
     singleton_nominals: Optional[Dict[int, int]] = None,
     has_key_axioms: Optional[Dict[int, tuple[int, ...]]] = None,
     functional_object_property_ids: Sequence[int] = (),
+    inverse_functional_object_property_ids: Sequence[int] = (),
     all_different_pairs: Sequence[tuple[int, int]] = (),
     materialize_explicit_sameas: bool = True,
     emit_equality_edges: bool = True,
@@ -7366,11 +7395,15 @@ def _materialize_native_abox_sameas_ids(
             left, right = find(int(src)), find(int(dst))
             if left != right:
                 parent[max(left, right)] = min(left, right)
-    # Functional object-property collisions are equality-generating facts.
+    # Functional and inverse-functional object-property collisions are
+    # equality-generating facts. The former groups fillers by (subject,
+    # property); the latter is its exact dual and groups subjects by
+    # (property, filler). Both stay entirely in parser-global integer IDs.
     # Preserve an explicitly certified-distinct collision for conflict
     # reporting rather than collapsing it into one inconsistent node.
     functional_props = {int(prop) for prop in functional_object_property_ids}
-    if functional_props:
+    inverse_functional_props = {int(prop) for prop in inverse_functional_object_property_ids}
+    if functional_props or inverse_functional_props:
         blocked_pairs = {tuple(sorted((int(left), int(right)))) for left, right in all_different_pairs}
         different_from = native_abox.mapping.prop_to_idx.get(OWL.differentFrom)
         if different_from is not None:
@@ -7381,13 +7414,23 @@ def _materialize_native_abox_sameas_ids(
             )
         literal_nodes = native_abox.literal_datatype_idx >= 0
         values_by_subject_property: dict[tuple[int, int], list[int]] = {}
+        subjects_by_property_value: dict[tuple[int, int], list[int]] = {}
         for src, prop, dst in zip(native_abox.edge_src, native_abox.edge_prop, native_abox.edge_dst):
-            if int(prop) not in functional_props or bool(literal_nodes[int(dst)]):
+            if bool(literal_nodes[int(dst)]):
                 continue
-            values_by_subject_property.setdefault((find(int(src)), int(prop)), []).append(int(dst))
+            if int(prop) in functional_props:
+                values_by_subject_property.setdefault((find(int(src)), int(prop)), []).append(int(dst))
+            if int(prop) in inverse_functional_props:
+                subjects_by_property_value.setdefault((int(prop), find(int(dst))), []).append(int(src))
         for values in values_by_subject_property.values():
             representative = values[0]
             for other in values[1:]:
+                left, right = find(representative), find(other)
+                if left != right and tuple(sorted((left, right))) not in blocked_pairs:
+                    parent[max(left, right)] = min(left, right)
+        for subjects in subjects_by_property_value.values():
+            representative = subjects[0]
+            for other in subjects[1:]:
                 left, right = find(representative), find(other)
                 if left != right and tuple(sorted((left, right))) not in blocked_pairs:
                     parent[max(left, right)] = min(left, right)

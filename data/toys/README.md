@@ -24,10 +24,22 @@ creates hypothetical individuals or explores possible-world branches.
 `toy_signed_anonymous_complement` covers the same signed routing through an
 anonymous `complementOf` expression, without requiring a named `NotX` class.
 The signed suite also includes positive/negative intersection propagation,
-n-ary deterministic union elimination, a compound nested-complement boundary,
-and a `not exists`/`forall not` boundary.  The last two are intentional
-expected-incompleteness fixtures until the virtual signed-expression and
-restricted universal-duality stages are implemented.
+n-ary deterministic union elimination, a compound nested-complement case,
+and `toy_signed_exists_duality`, which propagates a known `not exists`
+restriction to a represented successor. The companion
+`toy_signed_forall_counterexample_chain` exercises the converse useful path:
+a concrete `r` successor known to be `not C` establishes `not forall r.C`,
+which then propagates through signed contraposition to a positive named type.
+`toy_signed_double_complement` verifies signed-NNF cancellation before
+materialization. `toy_signed_demorgan_union` verifies that `not (A or B)`
+materializes both established negative memberships through named complement
+classes. `toy_signed_complement_intersection_guard` is the companion
+soundness guard: `not (A and B)` alone must not manufacture either `not A` or
+`not B`; TensorKG does not branch over those alternatives.
+`toy_disjunction_branching` uses a named complement assertion (`NotLeft ≡
+not Left`) rather than a nonstandard negative assertion over `rdf:type`, so
+both TensorKG and external OWL DL oracles evaluate the same union-elimination
+semantics.
 
 `toy_cardinality_sameas_boundary` is also the shared certified-cardinality
 regression: Bob has two `Pet` successors explicitly certified distinct and
@@ -39,6 +51,15 @@ distinctness from different RDF names alone.
 `toy_functional_object_equality` verifies native equality saturation from a
 functional object property: two fillers of one subject are merged, so a type
 assertion on either filler propagates to the other.
+
+Standalone examples and native-runtime-smoke inputs also live here, so all
+small hand-built RDF fixtures have one discoverable home. New semantic
+regressions must be registered in `src/test_gpu_dl_toys.py` so both parser
+routes and the external oracle exercise the same ontology.
+
+`toy_inverse_functional_object_equality` is the dual regression: two subjects
+with a common filler of an `owl:InverseFunctionalProperty` are merged, so a
+type assertion on either subject propagates to the other.
 
 `toy_irreflexive_distinctness` verifies that an asserted irreflexive-role
 edge certifies its endpoints as distinct.  The certificate is then consumed

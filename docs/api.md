@@ -70,8 +70,8 @@ from src import TensorKG
 
 engine = TensorKG(profile="gpu-dl", device="cpu")
 engine.load_files(
-    schema_paths=["data/negation_people.owl.ttl"],
-    data_paths=["data/negation_people_data.ttl"],
+    schema_paths=["data/toys/negation_people.owl.ttl"],
+    data_paths=["data/toys/negation_people_data.ttl"],
 )
 
 score_result = engine.score(targets=["http://example.org/negation#TargetPerson"])

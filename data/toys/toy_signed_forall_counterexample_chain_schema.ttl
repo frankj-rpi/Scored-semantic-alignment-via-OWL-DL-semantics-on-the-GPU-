@@ -1,0 +1,19 @@
+@prefix ex: <http://example.org/signed-forall-counterexample-chain#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:B a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:C ] .
+ex:C a owl:Class .
+ex:D a owl:Class ;
+    owl:equivalentClass [
+        a owl:Restriction ; owl:onProperty ex:r ; owl:allValuesFrom ex:C
+    ] .
+ex:E a owl:Class .
+ex:NotE a owl:Class ;
+    owl:equivalentClass [ owl:complementOf ex:E ] ;
+    rdfs:subClassOf ex:D .
+ex:r a owl:ObjectProperty .
+
+# B -> not C; a concrete r-successor that is not C establishes
+# exists r.not-C, hence not D, and the contrapositive of NotE -> D yields E.

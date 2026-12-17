@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-demorgan-union#> .
+
+ex:alice a ex:Source .

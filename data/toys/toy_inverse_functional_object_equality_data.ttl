@@ -1,0 +1,4 @@
+@prefix ex: <http://example.org/inverse-functional-object-equality#> .
+
+ex:x ex:r ex:shared .
+ex:y ex:r ex:shared ; a ex:Tagged .

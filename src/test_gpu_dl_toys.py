@@ -66,6 +66,11 @@ class ToyCase:
     mode_skip_reasons: Dict[str, str] | None = None
     expected_fail_reasons: Dict[str, str] | None = None
     expected_skipped_targets: Dict[str, Sequence[str]] | None = None
+    # Targeted positive consequences that must be present in the engine result
+    # for the listed mode.  Oracle agreement alone permits sound
+    # under-approximation; these assertions protect deliberately supported
+    # compiler paths from silently becoming incomplete.
+    required_members_by_mode: Dict[str, Dict[str, Sequence[str]]] | None = None
 
 
 class CoverageGrade(str, Enum):
@@ -139,9 +144,60 @@ TOY_CASES: tuple[ToyCase, ...] = (
         schema="data/toys/toy_signed_exists_duality_schema.ttl",
         data="data/toys/toy_signed_exists_duality_data.ttl",
         target_class_specs=("http://example.org/signed-exists-duality#NotA",),
-        expected_fail_reasons={
-            "stratified": "not-exists / forall-not duality is outside the current signed structural fragment.",
+    ),
+    ToyCase(
+        name="toy_signed_forall_counterexample_chain",
+        schema="data/toys/toy_signed_forall_counterexample_chain_schema.ttl",
+        data="data/toys/toy_signed_forall_counterexample_chain_data.ttl",
+        target_class_specs=("http://example.org/signed-forall-counterexample-chain#E",),
+        required_members_by_mode={
+            "stratified": {
+                "http://example.org/signed-forall-counterexample-chain#E": (
+                    "http://example.org/signed-forall-counterexample-chain#a",
+                ),
+            },
         },
+    ),
+    ToyCase(
+        name="toy_signed_double_complement",
+        schema="data/toys/toy_signed_double_complement_schema.ttl",
+        data="data/toys/toy_signed_double_complement_data.ttl",
+        target_class_specs=("http://example.org/signed-double-complement#Certified",),
+        required_members_by_mode={
+            "stratified": {
+                "http://example.org/signed-double-complement#Certified": (
+                    "http://example.org/signed-double-complement#alice",
+                ),
+            },
+        },
+    ),
+    ToyCase(
+        name="toy_signed_demorgan_union",
+        schema="data/toys/toy_signed_demorgan_union_schema.ttl",
+        data="data/toys/toy_signed_demorgan_union_data.ttl",
+        target_class_specs=(
+            "http://example.org/signed-demorgan-union#NotA",
+            "http://example.org/signed-demorgan-union#NotB",
+        ),
+        required_members_by_mode={
+            "stratified": {
+                "http://example.org/signed-demorgan-union#NotA": (
+                    "http://example.org/signed-demorgan-union#alice",
+                ),
+                "http://example.org/signed-demorgan-union#NotB": (
+                    "http://example.org/signed-demorgan-union#alice",
+                ),
+            },
+        },
+    ),
+    ToyCase(
+        name="toy_signed_complement_intersection_guard",
+        schema="data/toys/toy_signed_complement_intersection_guard_schema.ttl",
+        data="data/toys/toy_signed_complement_intersection_guard_data.ttl",
+        target_class_specs=(
+            "http://example.org/signed-complement-intersection-guard#NotA",
+            "http://example.org/signed-complement-intersection-guard#NotB",
+        ),
     ),
     ToyCase(
         name="toy_sameas_nominal",
@@ -191,6 +247,12 @@ TOY_CASES: tuple[ToyCase, ...] = (
         schema="data/toys/toy_functional_object_equality_schema.ttl",
         data="data/toys/toy_functional_object_equality_data.ttl",
         target_class_specs=("http://example.org/functional-object-equality#Tagged",),
+    ),
+    ToyCase(
+        name="toy_inverse_functional_object_equality",
+        schema="data/toys/toy_inverse_functional_object_equality_schema.ttl",
+        data="data/toys/toy_inverse_functional_object_equality_data.ttl",
+        target_class_specs=("http://example.org/inverse-functional-object-equality#Tagged",),
     ),
     ToyCase(
         name="toy_irreflexive_distinctness",
@@ -249,9 +311,6 @@ TOY_CASES: tuple[ToyCase, ...] = (
         name="toy_negative_contrapositive_disjoint_only",
         schema="data/toys/toy_negative_contrapositive_disjoint_only_schema.ttl",
         data="data/toys/toy_negative_contrapositive_disjoint_only_data.ttl",
-        expected_fail_reasons={
-            "stratified": "Disjointness-only reverse propagation is not part of the current sound native contrapositive fragment.",
-        },
     ),
     ToyCase(
         name="toy_negative_demorgan_probe",
@@ -528,6 +587,22 @@ def _run_case(
         engine_members,
         engine_scores,
     )
+    required_members = (
+        {} if toy_case.required_members_by_mode is None
+        else toy_case.required_members_by_mode.get(mode, {})
+    )
+    missing_required: List[str] = []
+    for class_text, individual_texts in required_members.items():
+        target = URIRef(class_text)
+        expected = {URIRef(individual_text) for individual_text in individual_texts}
+        missing = expected - engine_members.get(target, set())
+        if missing:
+            missing_required.append(
+                f"target={_render_term(target)} | missing_required="
+                + ", ".join(_render_term(term) for term in _sorted_terms(tuple(missing)))
+            )
+    if missing_required:
+        return "FAIL", CoverageGrade.COMPLETE, [*missing_required, *skipped_details]
     if mode == "stratified":
         oracle_result = run_owlapi_reasoner_queries(
             query_graph=query_graph,
@@ -775,7 +850,7 @@ def main() -> None:
     skipped = 0
     failed = 0
     xfailed = 0
-    xpassed = 0
+    nxpassed = 0
 
     for toy_case in active_cases:
         if toy_case.skip_reason is not None:
@@ -817,8 +892,8 @@ def main() -> None:
                     print(f"PASS {toy_case.name} [{mode}]: {grade.value}")
                     print(f"  expected incompleteness: {expected_fail_reason}")
                 else:
-                    xpassed += 1
-                    print(f"XPASS {toy_case.name} [{mode}]: {grade.value}")
+                    nxpassed += 1
+                    print(f"NXPASS {toy_case.name} [{mode}]: {grade.value}")
                     print(f"  expected-fail reason: {expected_fail_reason}")
                 for detail in details:
                     print(f"  {detail}")
@@ -836,10 +911,10 @@ def main() -> None:
     elapsed = perf_counter() - t0
     print(
         f"Summary: passed={passed}, failed={failed}, skipped={skipped}, "
-        f"xfailed={xfailed}, xpassed={xpassed}, "
+        f"xfailed={xfailed}, nxpassed={nxpassed}, "
         f"elapsed={elapsed:.2f}s"
     )
-    raise SystemExit(1 if failed or xpassed else 0)
+    raise SystemExit(1 if failed or nxpassed else 0)
 
 
 if __name__ == "__main__":

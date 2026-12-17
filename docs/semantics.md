@@ -255,8 +255,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/hierarchy_people.owl.ttl`
-- `data/hierarchy_people_data.ttl`
+- `data/toys/hierarchy_people.owl.ttl`
+- `data/toys/hierarchy_people_data.ttl`
 - OWL2Bench EL runs through `src/paper_benchmark`
 
 Why the claim is strong:
@@ -277,10 +277,10 @@ How it is supported:
 
 Validation hooks:
 
-- `data/domain_range_people.owl.ttl`
-- `data/domain_range_query_data.ttl`
-- `data/domain_range_horn.owl.ttl`
-- `data/domain_range_horn_data.ttl`
+- `data/toys/domain_range_people.owl.ttl`
+- `data/toys/domain_range_query_data.ttl`
+- `data/toys/domain_range_horn.owl.ttl`
+- `data/toys/domain_range_horn_data.ttl`
 
 Why the table says `limited` in some columns:
 
@@ -300,8 +300,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/reflexive_people.owl.ttl`
-- `data/reflexive_people_data.ttl`
+- `data/toys/reflexive_people.owl.ttl`
+- `data/toys/reflexive_people_data.ttl`
 - generated reflexive construct buckets in `data/runs/coverage-harness/`
 
 Why the table says `limited` in lighter profiles:
@@ -345,8 +345,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/has_key_people.owl.ttl`
-- `data/has_key_people_data.ttl`
+- `data/toys/has_key_people.owl.ttl`
+- `data/toys/has_key_people_data.ttl`
 - generated construct buckets containing `has-key` in `data/runs/coverage-harness/`
 
 Why the table says `no` in lighter profiles:
@@ -366,12 +366,12 @@ How it is supported:
 
 Validation hooks:
 
-- `data/nominal_people.owl.ttl`
-- `data/nominal_people_data.ttl`
+- `data/toys/nominal_people.owl.ttl`
+- `data/toys/nominal_people_data.ttl`
 - `data/toys/data_some_oneof_people.owl.ttl`
 - `data/toys/data_some_oneof_people_data.ttl`
-- `data/has_value_people.owl.ttl`
-- `data/has_value_people_data.ttl`
+- `data/toys/has_value_people.owl.ttl`
+- `data/toys/has_value_people_data.ttl`
 
 Why the table says `limited` outside `gpu-dl`:
 
@@ -412,8 +412,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/cardinality_people.owl.ttl`
-- `data/cardinality_people_data.ttl`
+- `data/toys/cardinality_people.owl.ttl`
+- `data/toys/cardinality_people_data.ttl`
 - generated `geq-cardinality` buckets in `data/runs/consistency-harness/`
 
 Why the table says `limited` outside `gpu-dl`:
@@ -459,8 +459,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/union_people.owl.ttl`
-- `data/union_people_data.ttl`
+- `data/toys/union_people.owl.ttl`
+- `data/toys/union_people_data.ttl`
 - `data/toys/toy_disjunction_chain_schema.ttl`
 - `data/toys/toy_disjunction_chain_data.ttl`
 - `data/toys/toy_disjunction_branching_schema.ttl`
@@ -495,8 +495,8 @@ How it is supported:
 
 Validation hooks:
 
-- `data/negation_people.owl.ttl`
-- `data/negation_people_data.ttl`
+- `data/toys/negation_people.owl.ttl`
+- `data/toys/negation_people_data.ttl`
 - `data/toys/toy_negative_assertion_schema.ttl`
 - `data/toys/toy_negative_assertion_data.ttl`
 - `data/toys/toy_negative_conclusion_schema.ttl`
@@ -524,10 +524,10 @@ How it is supported:
 
 Validation hooks:
 
-- `data/role_saturation_people.owl.ttl`
-- `data/role_saturation_people_data.ttl`
-- `data/inverse_people.owl.ttl`
-- `data/inverse_people_data.ttl`
+- `data/toys/role_saturation_people.owl.ttl`
+- `data/toys/role_saturation_people_data.ttl`
+- `data/toys/inverse_people.owl.ttl`
+- `data/toys/inverse_people_data.ttl`
 
 Why support is limited:
 

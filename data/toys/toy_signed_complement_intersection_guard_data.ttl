@@ -1,0 +1,3 @@
+@prefix ex: <http://example.org/signed-complement-intersection-guard#> .
+
+ex:alice a ex:Source .

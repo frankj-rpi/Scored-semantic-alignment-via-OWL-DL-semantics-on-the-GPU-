@@ -1,4 +1,4 @@
-identifier=owl2dlbench
+identifier="${1:-owl2dlbench}"
 ./.venv/Scripts/python.exe -m src.paper_benchmark \
   --schema data/owl2bench/UNIV-BENCH-OWL2DL.owl \
   --datasets data/owl2bench/OWL2DL-1.owl data/owl2bench/OWL2DL-2.owl data/owl2bench/OWL2DL-5.owl data/owl2bench/OWL2DL-10.owl data/owl2bench/OWL2DL-20.owl data/owl2bench/OWL2DL-50.owl data/owl2bench/OWL2DL-100.owl data/owl2bench/OWL2DL-200.owl \

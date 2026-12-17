@@ -1,0 +1,15 @@
+@prefix ex: <http://example.org/signed-double-complement#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:A a owl:Class .
+ex:Certified a owl:Class .
+
+# Source -> not(not A) -> A -> Certified.  This is a direct regression for
+# signed-NNF normalization: double complements must cancel without creating a
+# fresh, unconstrained helper atom.
+ex:Source rdfs:subClassOf [
+    owl:complementOf [ owl:complementOf ex:A ]
+] .
+ex:A rdfs:subClassOf ex:Certified .

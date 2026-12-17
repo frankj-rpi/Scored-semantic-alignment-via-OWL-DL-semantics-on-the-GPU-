@@ -1,0 +1,16 @@
+@prefix ex: <http://example.org/signed-complement-intersection-guard#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Source a owl:Class .
+ex:A a owl:Class .
+ex:B a owl:Class .
+ex:NotA a owl:Class ; owl:equivalentClass [ owl:complementOf ex:A ] .
+ex:NotB a owl:Class ; owl:equivalentClass [ owl:complementOf ex:B ] .
+
+# not(A and B) alone does not establish either not A or not B.  This guard is
+# intentionally targeted at both named complements, so an accidental
+# De-Morgan rewrite into a disjunction cannot create an unsound fact.
+ex:Source rdfs:subClassOf [
+    owl:complementOf [ owl:intersectionOf ( ex:A ex:B ) ]
+] .

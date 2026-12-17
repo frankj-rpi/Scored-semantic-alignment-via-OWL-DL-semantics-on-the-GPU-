@@ -11,6 +11,5 @@ ex:NotExistsA a owl:Class ;
     ] .
 ex:r a owl:ObjectProperty .
 
-# From NotExistsA(x) and r(x,y), OWL entails NotA(y).  This is the
-# not-exists / forall-not duality boundary, intentionally beyond the current
-# signed structural fragment.
+# From NotExistsA(x) and r(x,y), OWL entails NotA(y). This is the minimal
+# not-exists / forall-not signed-restriction regression.

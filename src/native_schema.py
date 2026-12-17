@@ -414,6 +414,7 @@ class NativeSchemaMaps:
     transitive_properties: tuple[int, ...]
     reflexive_properties: tuple[int, ...]
     functional_properties: tuple[int, ...]
+    inverse_functional_properties: tuple[int, ...]
     irreflexive_properties: tuple[int, ...]
     singleton_nominals: dict[int, int]
     has_key_axioms: dict[int, tuple[int, ...]]
@@ -834,6 +835,7 @@ def build_native_schema_maps(
             transitive_properties=typed_properties(OWL.TransitiveProperty),
             reflexive_properties=typed_properties(OWL.ReflexiveProperty),
             functional_properties=typed_properties(OWL.FunctionalProperty),
+            inverse_functional_properties=typed_properties(OWL.InverseFunctionalProperty),
             irreflexive_properties=typed_properties(OWL.IrreflexiveProperty),
             singleton_nominals=singleton_nominals,
             has_key_axioms=has_key_axioms,
@@ -1093,6 +1095,7 @@ def build_native_schema_maps(
         transitive_properties=typed_properties(OWL.TransitiveProperty),
         reflexive_properties=typed_properties(OWL.ReflexiveProperty),
         functional_properties=typed_properties(OWL.FunctionalProperty),
+        inverse_functional_properties=typed_properties(OWL.InverseFunctionalProperty),
         irreflexive_properties=typed_properties(OWL.IrreflexiveProperty),
         singleton_nominals=singleton_nominals,
         has_key_axioms=has_key_axioms,
@@ -1746,17 +1749,41 @@ def compile_native_sufficient_rule_specs(
                 and candidate_conditions[0].kind == "exists"
                 and render_expression(candidate) == structural_key
             ]
-            has_rhs = any(
+            # A single ``NamedClass equivalentClass restriction`` is enough
+            # to compile the restriction's direct sufficient rule, but it is
+            # *not* an intermediate dependency.  Treating that one axiom as
+            # both an incoming and outgoing edge created a synthetic helper
+            # for every named equivalence.  Once helpers were included in a
+            # multi-target native run, their bridge rules could activate a
+            # structurally different restriction's runtime column (notably
+            # data ``someValuesFrom`` / ``hasValue`` restrictions).  Apart
+            # from being unnecessary, that leaked assertions across helpers.
+            #
+            # An equivalence edge supplies both directions only when the
+            # expression has another semantic link: a subclass edge on either
+            # side, or a second distinct equivalent-class peer.  This retains
+            # the actual intermediate cases (A -> E -> B and A == E == B)
+            # while leaving a standalone NamedClass == E as a direct rule.
+            incoming_subclass = any(
                 bool(incoming.get((subclass_id, peer), ()))
-                or bool(incoming.get((equivalent_id, peer), ()))
-                or bool(values(peer, equivalent_id))
                 for peer in peers
             )
-            has_lhs = any(
+            outgoing_subclass = any(
                 bool(values(peer, subclass_id))
-                or bool(incoming.get((equivalent_id, peer), ()))
-                or bool(values(peer, equivalent_id))
                 for peer in peers
+            )
+            equivalent_peers = {
+                other
+                for peer in peers
+                for other in (*incoming.get((equivalent_id, peer), ()), *values(peer, equivalent_id))
+                if other not in peers
+            }
+            has_equivalence_chain = len(equivalent_peers) > 1
+            has_rhs = incoming_subclass or has_equivalence_chain or (
+                bool(equivalent_peers) and outgoing_subclass
+            )
+            has_lhs = outgoing_subclass or has_equivalence_chain or (
+                bool(equivalent_peers) and incoming_subclass
             )
             is_intermediate_exists = has_rhs and has_lhs
         if kind != "union" and not is_intermediate_exists:

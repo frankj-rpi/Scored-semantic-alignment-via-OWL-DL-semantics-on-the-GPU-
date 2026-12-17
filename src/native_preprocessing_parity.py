@@ -123,9 +123,16 @@ def assert_explicit_sameas_parity(graph: Graph, native_abox) -> None:
     from .ontology_parse import _copy_graph, _materialize_sameas_closure_in_place
 
     expected = _copy_graph(assertions_graph(rdflib_abox_assertions(graph)))
+    # This checkpoint deliberately covers only asserted owl:sameAs.  Build a
+    # minimal equality schema rather than passing ``expected`` itself, because
+    # the latter may also contain functional/inverse-functional declarations
+    # whose independent equality sources belong to a later checkpoint.
+    explicit_sameas_schema = Graph()
+    for triple in expected.triples((None, OWL.sameAs, None)):
+        explicit_sameas_schema.add(triple)
     _materialize_sameas_closure_in_place(
         expected,
-        ontology_graph=expected,
+        ontology_graph=explicit_sameas_schema,
         singleton_nominals={},
         has_key_axioms={},
     )
@@ -790,8 +797,30 @@ def assert_native_signed_expression_rule_parity(schema_paths, data_paths=()) -> 
     native = compile_native_signed_boolean_expression_rules(
         store, schema_file_ids=range(len(schema_list))
     )
-    reference_virtual = tuple(sorted(reference.virtual_atoms, key=str))
-    native_virtual = tuple(sorted(native.virtual_atom_ids))
+    # The native program may additionally retain virtual atoms which occur
+    # solely inside a NativeSignedRestrictionSpec (for example the ``oneOf``
+    # filler of an existential data restriction).  The reader compiler still
+    # represents that restriction as one opaque expression atom, so those
+    # internal evaluation-only atoms have no reader-program counterpart.  This
+    # checkpoint compares the shared Boolean implication program; restriction
+    # execution is covered by the materialization toys.
+    reference_rule_atoms = {
+        item.atom
+        for rule in reference.rules
+        for item in (*rule.body, rule.head)
+    }
+    native_rule_atoms = {
+        item.atom_id
+        for rule in native.rules
+        for item in (*rule.body, rule.head)
+    }
+    reference_virtual = tuple(sorted(
+        (atom for atom in reference.virtual_atoms if atom in reference_rule_atoms),
+        key=str,
+    ))
+    native_virtual = tuple(sorted(
+        atom for atom in native.virtual_atom_ids if atom in native_rule_atoms
+    ))
     if len(reference_virtual) != len(native_virtual):
         raise AssertionError(
             "native signed-rule virtual-atom parity failed: "
