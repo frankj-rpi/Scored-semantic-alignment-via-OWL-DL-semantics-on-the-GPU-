@@ -1,0 +1,61 @@
+[00:00:00] Benchmark session 20261216-230236-296e05c1de starting (40 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:03] Finished ELK preflight.
+[00:00:03] Loading schema graph from cache (.cache/rdflib_graphs/736a19f868c8ba38b6abe7493a637e733e4e332d3fdb35d161e61d2ca24f407b.pkl)...
+[00:00:03] Finished loading schema graph.
+[00:00:03] Loading dataset OWL2EL-1 from cache (.cache/rdflib_graphs/ceb5337c9c49fcebb8b1e954fc3fe5d080105fa41d885ebeb88fc08c4fd35e64.pkl)...
+[00:00:05] Finished loading dataset OWL2EL-1.
+[00:00:10] Completed run 1/40 | OWL2EL-1 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:00:24] Completed run 2/40 | OWL2EL-1 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.774 s
+[00:00:40] Completed run 3/40 | OWL2EL-1 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.567 s
+[00:01:00] Completed run 4/40 | OWL2EL-1 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=1.230 s
+[00:01:32] Completed run 5/40 | OWL2EL-1 | reasoner | elk | status=OK | avg_total=2.506 s
+[00:01:32] Loading dataset OWL2EL-2 from cache (.cache/rdflib_graphs/fe0ff5b882dd573e5c0a1a94150d068e97d582aa462e8b9ead775982a4b6c2b3.pkl)...
+[00:01:39] Finished loading dataset OWL2EL-2.
+[00:01:40] Completed run 6/40 | OWL2EL-2 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:01:55] Completed run 7/40 | OWL2EL-2 | engine | gpu-el | cuda | stratified | status=OK | avg_total=0.859 s
+[00:02:14] Completed run 8/40 | OWL2EL-2 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=0.917 s
+[00:02:40] Completed run 9/40 | OWL2EL-2 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=2.032 s
+[00:03:36] Completed run 10/40 | OWL2EL-2 | reasoner | elk | status=OK | avg_total=3.176 s
+[00:03:36] Loading dataset OWL2EL-5 from cache (.cache/rdflib_graphs/5f68a23311acf03aae49cff6af3df342628a202ad1455f01e3b30f29f79b7fb4.pkl)...
+[00:03:51] Finished loading dataset OWL2EL-5.
+[00:03:56] Completed run 11/40 | OWL2EL-5 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:04:25] Completed run 12/40 | OWL2EL-5 | engine | gpu-el | cuda | stratified | status=OK | avg_total=2.281 s
+[00:04:58] Completed run 13/40 | OWL2EL-5 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=2.483 s
+[00:05:32] Completed run 14/40 | OWL2EL-5 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=6.278 s
+[00:06:48] Completed run 15/40 | OWL2EL-5 | reasoner | elk | status=OK | avg_total=6.753 s
+[00:06:48] Loading dataset OWL2EL-10 from cache (.cache/rdflib_graphs/52cf5bd03e07db48e3d77a693e47b7e1b3b50b7a3707d88e9da620283e492d07.pkl)...
+[00:07:22] Finished loading dataset OWL2EL-10.
+[00:07:28] Completed run 16/40 | OWL2EL-10 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:07:59] Completed run 17/40 | OWL2EL-10 | engine | gpu-el | cuda | stratified | status=OK | avg_total=5.107 s
+[00:08:43] Completed run 18/40 | OWL2EL-10 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=6.687 s
+[00:09:58] Completed run 19/40 | OWL2EL-10 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=13.556 s
+[00:11:56] Completed run 20/40 | OWL2EL-10 | reasoner | elk | status=OK | avg_total=12.868 s
+[00:11:56] Loading dataset OWL2EL-20 from source files (cache miss -> .cache/rdflib_graphs/2a96472c689b990405e744281444e963b6cb33d1c46e42b8b53a210d79fed120.pkl)...
+[00:13:07] Finished loading dataset OWL2EL-20.
+[00:13:14] Completed run 21/40 | OWL2EL-20 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:14:14] Completed run 22/40 | OWL2EL-20 | engine | gpu-el | cuda | stratified | status=OK | avg_total=10.076 s
+[00:15:19] Completed run 23/40 | OWL2EL-20 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=11.099 s
+[00:17:44] Completed run 24/40 | OWL2EL-20 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=26.502 s
+[00:21:20] Completed run 25/40 | OWL2EL-20 | reasoner | elk | status=OK | avg_total=22.869 s
+[00:21:20] Loading dataset OWL2EL-50 from cache (.cache/rdflib_graphs/8d801abe37a9adb1369b529f671673b265cceeb06d29b1305e89084ab20fb520.pkl)...
+[00:24:18] Finished loading dataset OWL2EL-50.
+[00:24:40] Completed run 26/40 | OWL2EL-50 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:27:02] Completed run 27/40 | OWL2EL-50 | engine | gpu-el | cuda | stratified | status=OK | avg_total=25.658 s
+[00:29:39] Completed run 28/40 | OWL2EL-50 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=27.591 s
+[00:35:45] Completed run 29/40 | OWL2EL-50 | engine | gpu-dl | cuda | stratified | status=OK | avg_total=69.374 s
+[00:44:19] Completed run 30/40 | OWL2EL-50 | reasoner | elk | status=OK | avg_total=57.201 s
+[00:44:19] Loading dataset OWL2EL-100 from cache (.cache/rdflib_graphs/948ca88d7389f671a31b3895b101915a64f5e722af4bbfb02c9709e57b3de954.pkl)...
+[00:51:36] Finished loading dataset OWL2EL-100.
+[00:52:23] Completed run 31/40 | OWL2EL-100 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[00:58:41] Completed run 32/40 | OWL2EL-100 | engine | gpu-el | cuda | stratified | status=OK | avg_total=70.987 s
+[01:05:46] Completed run 33/40 | OWL2EL-100 | engine | gpu-el-full | cuda | stratified | status=OK | avg_total=82.041 s
+[01:08:54] Completed run 34/40 | OWL2EL-100 | engine | gpu-dl | cuda | stratified | status=TIMEOUT
+[01:12:37] Completed run 35/40 | OWL2EL-100 | reasoner | elk | status=TIMEOUT
+[01:12:37] Loading dataset OWL2EL-200 from cache (.cache/rdflib_graphs/696621d45607f41ec98e289fd1ccd49e57c281c7b462eeab7752ca3c4c2e8678.pkl)...
+[01:27:39] Finished loading dataset OWL2EL-200.
+[01:29:58] Completed run 36/40 | OWL2EL-200 | engine | gpu-el-lite | cuda | stratified | status=ERROR
+[01:34:07] Completed run 37/40 | OWL2EL-200 | engine | gpu-el | cuda | stratified | status=TIMEOUT
+[01:38:34] Completed run 38/40 | OWL2EL-200 | engine | gpu-el-full | cuda | stratified | status=TIMEOUT
+[01:44:54] Completed run 39/40 | OWL2EL-200 | engine | gpu-dl | cuda | stratified | status=TIMEOUT
+[01:49:31] Completed run 40/40 | OWL2EL-200 | reasoner | elk | status=TIMEOUT
