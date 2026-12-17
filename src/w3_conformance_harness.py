@@ -15,7 +15,7 @@ import sys
 import tempfile
 import threading
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from time import perf_counter
 from typing import Iterable, Sequence
@@ -29,6 +29,9 @@ from .oracle_compare import (
     apply_engine_profile,
     normalize_engine_profile_name,
     run_engine_queries,
+    run_elk_queries,
+    run_konclude_realization_queries,
+    run_owlapi_reasoner_queries,
     run_owlapi_reasoner_assertion_consistency_checks,
     run_owlapi_reasoner_assertion_entailment_checks,
     validate_owlapi_reasoner_backend,
@@ -82,6 +85,8 @@ class W3Summary:
     conflict_detected: int = 0
     conflicts_expected: int = 0
     rows: list[dict] = field(default_factory=list)
+    oracle_summary: dict = field(default_factory=dict)
+    common_case_recall: dict = field(default_factory=dict)
 
 
 class _ProgressHeartbeat:
@@ -144,8 +149,7 @@ def _type_pairs(graph: Graph) -> set[tuple[Identifier, URIRef]]:
         (subject, class_term)
         for subject, _predicate, class_term in graph.triples((None, RDF.type, None))
         if isinstance(subject, URIRef) and isinstance(class_term, URIRef)
-        and class_term not in {OWL.Class, OWL.ObjectProperty, OWL.DatatypeProperty,
-                               OWL.NamedIndividual, OWL.Ontology, OWL.Restriction}
+        and class_term not in _DECLARATION_TYPES
     }
 
 
@@ -171,10 +175,7 @@ def _is_ground_named_type_only_conclusion(graph: Graph, expected: set[tuple[Iden
     for subject, predicate, obj in graph:
         # RDF/XML commonly serializes an empty ontology as a blank node.  It
         # is metadata, not a conclusion about an individual.
-        if predicate == RDF.type and obj in {
-            OWL.Ontology, OWL.Class, OWL.ObjectProperty, OWL.DatatypeProperty,
-            OWL.NamedIndividual, OWL.Restriction,
-        }:
+        if predicate == RDF.type and obj in _DECLARATION_TYPES:
             continue
         if isinstance(subject, (BNode, Literal)) or isinstance(obj, BNode):
             return False
@@ -275,13 +276,52 @@ _STRUCTURAL_PREDICATES = {
 # Equality/inequality are assertion-level facts in the W3C cases.  Preserve
 # them in the mutable ABox so native sameAs and differentFrom preprocessing can
 # consume them; they remain structural for conclusion filtering.
-_SCHEMA_SPLIT_PREDICATES = _STRUCTURAL_PREDICATES - {OWL.sameAs, OWL.differentFrom}
+_SCHEMA_SPLIT_PREDICATES = (_STRUCTURAL_PREDICATES - {OWL.sameAs, OWL.differentFrom}) | {
+    OWL.disjointUnionOf,
+    OWL.intersectionOf, OWL.unionOf, OWL.oneOf, OWL.onProperty,
+    OWL.someValuesFrom, OWL.allValuesFrom, OWL.hasValue, OWL.hasSelf,
+    OWL.onClass, OWL.onDataRange, OWL.minCardinality, OWL.maxCardinality,
+    OWL.cardinality, OWL.minQualifiedCardinality, OWL.maxQualifiedCardinality,
+    OWL.qualifiedCardinality,
+}
 _SCHEMA_DECLARATION_TYPES = {
     OWL.Class, OWL.ObjectProperty, OWL.DatatypeProperty, OWL.Ontology,
     OWL.Restriction, OWL.ReflexiveProperty, OWL.IrreflexiveProperty,
     OWL.FunctionalProperty, OWL.InverseFunctionalProperty,
     OWL.TransitiveProperty, OWL.SymmetricProperty, OWL.AsymmetricProperty,
 }
+_DECLARATION_TYPES = _SCHEMA_DECLARATION_TYPES | {
+    OWL.NamedIndividual, OWL.AnnotationProperty, RDFS.Class, RDFS.Datatype,
+    RDF.Property, OWL.DeprecatedClass, OWL.DeprecatedProperty,
+}
+
+
+def _load_premise(case: W3Case) -> Graph:
+    """Resolve the transitive import closure from this case's bundled RDF files."""
+    premise = Graph().parse(_rdf_path(case, "premise"))
+    if not any(premise.triples((None, OWL.imports, None))):
+        return premise
+    bundled = {}
+    for path in sorted(case.directory.glob("import*.rdf")):
+        imported = Graph().parse(path)
+        for iri in imported.subjects(RDF.type, OWL.Ontology):
+            if isinstance(iri, URIRef):
+                bundled[iri] = imported
+    loaded = set()
+    pending = list(premise.triples((None, OWL.imports, None)))
+    while pending:
+        triple = pending.pop()
+        iri = triple[2]
+        if iri not in bundled:
+            continue
+        if iri not in loaded:
+            loaded.add(iri)
+            imported = bundled[iri]
+            premise += imported
+            pending.extend(imported.triples((None, OWL.imports, None)))
+        # The axioms are now in the premise sent to the engine and oracles.
+        premise.remove(triple)
+    return premise
 
 
 def _split_premise(premise: Graph) -> tuple[Graph, Graph]:
@@ -303,6 +343,20 @@ def _split_premise(premise: Graph) -> tuple[Graph, Graph]:
             predicate == RDF.type and obj not in _SCHEMA_DECLARATION_TYPES
         ):
             data.add((subject, predicate, obj))
+    # Keep the definition of each asserted anonymous type in the same file
+    # as its assertion. Fastkg scopes blank node IDs to each input file.
+    pending = [obj for _, _, obj in data.triples((None, RDF.type, None))
+               if isinstance(obj, BNode)]
+    seen = set()
+    while pending:
+        expression = pending.pop()
+        if expression in seen:
+            continue
+        seen.add(expression)
+        for triple in premise.triples((expression, None, None)):
+            data.add(triple)
+            if isinstance(triple[2], BNode):
+                pending.append(triple[2])
     return schema, data
 
 
@@ -315,6 +369,69 @@ def _fastkg_graphs(schema: Graph, data: Graph):
         yield load_fastkg_combined_graphs([schema_path], [data_path])
 
 
+def _compare_types(name, premise, expected, found, owlapi_home, konclude_command, timeout_seconds,
+                   *, cache=None, case_id=None):
+    """Compare on the W3C conclusion's named individuals × target classes."""
+    individuals = {node for node, _ in expected}
+    targets = {target: target for target in sorted({cls for _, cls in expected}, key=str)}
+    options = dict(owlapi_home=owlapi_home, timeout_seconds=timeout_seconds)
+    started = perf_counter()
+    key = (case_id, name)
+
+    def query():
+        if name == "konclude":
+            return run_konclude_realization_queries(
+                premise, list(targets), individuals, konclude_command=konclude_command, **options)
+        if name == "elk":
+            return run_elk_queries(premise, targets, individuals, **options)
+        return run_owlapi_reasoner_queries(
+            premise, targets, individuals, backend_name=name, reasoner_name=name, **options)
+
+    cached = cache is not None and key in cache
+    if cached:
+        result, metrics = cache[key]
+    else:
+        try:
+            result = query()
+            metrics = dict(status=result.status)
+        except Exception as exc:
+            result = None
+            metrics = dict(status="error", error=str(exc))
+        metrics["elapsed_ms"] = round((perf_counter() - started) * 1000, 3)
+        if cache is not None:
+            cache[key] = (result, metrics)
+    metrics = dict(metrics, cache_hit=cached)
+    if result is None:
+        return metrics
+    if result.status != "ok":
+        return dict(metrics, error=result.error)
+    realized = {(node, target) for target, members in result.members_by_target.items()
+                for node in members if node in individuals and target in targets}
+    engine = {(node, target) for node, target in found if node in individuals and target in targets}
+    return dict(metrics, expected=len(expected), found=len(expected & realized),
+                missing_from_engine=sorted((str(node), str(cls)) for node, cls in (expected & realized) - engine),
+                engine_found=len(expected & engine), complete=int(expected <= realized),
+                shared=len(engine & realized), engine_only=len(engine - realized),
+                oracle_only=len(realized - engine), type_recall=len(expected & realized) / len(expected),
+                engine_recall_vs_oracle=len(engine & realized) / len(realized) if realized else None)
+
+
+def _summarize_comparisons(rows, name):
+    attempts = [row["oracles"][name] for row in rows if name in row.get("oracles", {})]
+    ok = [entry for entry in attempts if entry["status"] == "ok"]
+    totals = {key: sum(entry[key] for entry in ok) for key in
+              ("expected", "found", "engine_found", "complete", "shared", "engine_only", "oracle_only")}
+    expected = totals["expected"]
+    realized = totals["shared"] + totals["oracle_only"]
+    timeouts = sum(entry["status"] == "timeout" for entry in attempts)
+    return dict(totals, attempted=len(attempts), succeeded=len(ok), timeouts=timeouts,
+                errors=len(attempts) - timeouts - len(ok),
+                successful_elapsed_ms=sum(entry["elapsed_ms"] for entry in ok),
+                type_recall=totals["found"] / expected if expected else None,
+                engine_type_recall=totals["engine_found"] / expected if expected else None,
+                engine_recall_vs_oracle=totals["shared"] / realized if realized else None)
+
+
 def run_w3_conformance_harness(
     *, root: str = "data/w3-conformance", profile: str = "gpu-dl",
     mode: str = "stratified", data_loader: str = "fastkg", device: str = "cpu",
@@ -323,6 +440,8 @@ def run_w3_conformance_harness(
     type_materialization_only: bool = False,
     confirm_engine_positives: bool = False, oracle_reasoner: str = "hermit",
     confirm_consistency: bool = False,
+    oracles: Sequence[str] = (), konclude_command: str | None = None,
+    _oracle_cache: dict | None = None,
     owlapi_home: str | None = None, timeout_seconds: float = 60.0,
     progress: bool = True, heartbeat_seconds: float = 30.0,
 ) -> W3Summary:
@@ -342,6 +461,7 @@ def run_w3_conformance_harness(
         materialize_target_roles=None, augment_property_domain_range=None,
         enable_negative_verification=None,
     )
+    engine_options = asdict(options)
     selected_ids = set(case_ids or ())
     cases = []
     for case in _load_cases(root_path):
@@ -378,7 +498,7 @@ def run_w3_conformance_harness(
         if heartbeat is not None:
             heartbeat.start()
         try:
-            premise = Graph().parse(_rdf_path(case, "premise"))
+            premise = _load_premise(case)
             schema, data = _split_premise(premise)
             conclusion_path = _rdf_path(case, "conclusion")
             nonconclusion_path = _rdf_path(case, "nonconclusion")
@@ -414,9 +534,9 @@ def run_w3_conformance_harness(
                             schema.serialize(destination=schema_path, format="turtle")
                             data.serialize(destination=data_path, format="turtle")
                             schema_run, data_run = load_fastkg_combined_graphs([schema_path], [data_path])
-                            result = run_engine_queries(schema_graph=schema_run, data_graph=data_run, target_classes=conflict_targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, materialize_hierarchy=options.materialize_hierarchy, materialize_horn_safe_domain_range=options.materialize_horn_safe_domain_range, materialize_sameas=options.materialize_sameas, materialize_haskey_equality=options.materialize_haskey_equality, materialize_reflexive_properties=options.materialize_reflexive_properties, materialize_target_roles=options.materialize_target_roles, augment_property_domain_range=options.augment_property_domain_range, native_sameas_canonicalization=options.native_sameas_canonicalization, enable_negative_verification=options.enable_negative_verification)
+                            result = run_engine_queries(schema_graph=schema_run, data_graph=data_run, target_classes=conflict_targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, **engine_options)
                     else:
-                        result = run_engine_queries(schema_graph=schema, data_graph=data, target_classes=conflict_targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, materialize_hierarchy=options.materialize_hierarchy, materialize_horn_safe_domain_range=options.materialize_horn_safe_domain_range, materialize_sameas=options.materialize_sameas, materialize_haskey_equality=options.materialize_haskey_equality, materialize_reflexive_properties=options.materialize_reflexive_properties, materialize_target_roles=options.materialize_target_roles, augment_property_domain_range=options.augment_property_domain_range, native_sameas_canonicalization=options.native_sameas_canonicalization, enable_negative_verification=options.enable_negative_verification)
+                        result = run_engine_queries(schema_graph=schema, data_graph=data, target_classes=conflict_targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, **engine_options)
                     statuses = result.stratified_result.assignment_statuses if result.stratified_result else ()
                     engine_conflicts = sum(status.conflicted for status in statuses)
                     if engine_conflicts:
@@ -454,20 +574,25 @@ def run_w3_conformance_harness(
                             schema_graph=schema_run, data_graph=data_run, target_classes=targets,
                             device=device, engine_mode=mode, threshold=0.999,
                             include_literals=True, include_type_edges=False,
-                            materialize_hierarchy=options.materialize_hierarchy,
-                            materialize_horn_safe_domain_range=options.materialize_horn_safe_domain_range,
-                            materialize_sameas=options.materialize_sameas,
-                            materialize_haskey_equality=options.materialize_haskey_equality,
-                            materialize_reflexive_properties=options.materialize_reflexive_properties,
-                            materialize_target_roles=options.materialize_target_roles,
-                            augment_property_domain_range=options.augment_property_domain_range,
-                            native_sameas_canonicalization=options.native_sameas_canonicalization,
-                            enable_negative_verification=options.enable_negative_verification,
+                            **engine_options,
                         )
                 else:
                     attach_fastkg_native_store_if_available(data, schema_paths=[], data_paths=[], data_loader="rdflib")
-                    result = run_engine_queries(schema_graph=schema, data_graph=data, target_classes=targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, materialize_hierarchy=options.materialize_hierarchy, materialize_horn_safe_domain_range=options.materialize_horn_safe_domain_range, materialize_sameas=options.materialize_sameas, materialize_haskey_equality=options.materialize_haskey_equality, materialize_reflexive_properties=options.materialize_reflexive_properties, materialize_target_roles=options.materialize_target_roles, augment_property_domain_range=options.augment_property_domain_range, native_sameas_canonicalization=options.native_sameas_canonicalization, enable_negative_verification=options.enable_negative_verification)
+                    result = run_engine_queries(schema_graph=schema, data_graph=data, target_classes=targets, device=device, engine_mode=mode, threshold=0.999, include_literals=True, include_type_edges=False, **engine_options)
+                row["engine_elapsed_ms"] = round(result.elapsed_ms, 3)
                 found = {(individual, target) for target, members in result.members_by_target.items() for individual in members}
+                if type_materialization_eligible and oracles:
+                    row["oracles"] = {}
+                    for name in dict.fromkeys(oracles):
+                        if progress:
+                            print(f"[W3 {ordinal}/{len(cases)}] {case.identifier} querying {name}", file=sys.stderr, flush=True)
+                        comparison = _compare_types(
+                            name, premise, expected, found, owlapi_home, konclude_command, timeout_seconds,
+                            cache=_oracle_cache, case_id=case.identifier)
+                        row["oracles"][name] = comparison
+                        if progress:
+                            print(f"[W3 {ordinal}/{len(cases)}] {name} {comparison['status']} "
+                                  f"({comparison['elapsed_ms']:.0f} ms)", file=sys.stderr, flush=True)
                 # Edge-only conclusions have no class expression from which
                 # the normal target-scoped runtime can discover RBox seeds.
                 # Ask the same native closure to seed directly from the
@@ -549,13 +674,30 @@ def run_w3_conformance_harness(
         summary.rows.append(row)
         if heartbeat is not None:
             heartbeat.finish(row["status"])
+    summary.oracle_summary = {name: _summarize_comparisons(summary.rows, name) for name in oracles}
+    if oracles:
+        common = [row for row in summary.rows if row["status"] == "ok" and
+                  all(row.get("oracles", {}).get(name, {}).get("status") == "ok"
+                      for name in oracles)]
+        expected_count = sum(row["expected"] for row in common)
+        found_counts = {"tensorkg": sum(row["found"] for row in common)}
+        found_counts.update({name: sum(row["oracles"][name]["found"] for row in common)
+                             for name in oracles})
+        summary.common_case_recall = {
+            "case_ids": [row["id"] for row in common],
+            "expected": expected_count,
+            "found": found_counts,
+            "recall": {name: count / expected_count if expected_count else None
+                       for name, count in found_counts.items()},
+        }
     return summary
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run TensorKG coverage checks over W3C OWL 2 RDF/XML cases.")
     parser.add_argument("--root", default="data/w3-conformance")
-    parser.add_argument("--profile", default="gpu-dl")
+    profiles = ("gpu-el-lite", "gpu-el", "gpu-el-full", "gpu-dl")
+    parser.add_argument("--profile", choices=profiles, help="Run a single profile. Defaults to all four.")
     parser.add_argument("--mode", default="stratified")
     parser.add_argument("--data-loader", choices=("rdflib", "fastkg"), default="fastkg")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
@@ -567,6 +709,9 @@ def main() -> None:
     parser.add_argument("--type-materialization-only", action="store_true",
                         help="Restrict to positive entailment cases with a fully ground, named type-only conclusion.")
     parser.add_argument("--confirm-engine-positives", action="store_true")
+    parser.add_argument("--oracles", nargs="+", choices=("hermit", "elk", "konclude", "openllet"), default=[],
+                        help="Compare realization on named individuals and classes in each positive type-only conclusion.")
+    parser.add_argument("--konclude-command", help="Path to the Konclude executable.")
     parser.add_argument("--confirm-consistency", action="store_true",
                         help="Ask the selected OWLAPI oracle for each conclusion-less premise's consistency.")
     parser.add_argument("--oracle-reasoner", choices=("hermit", "openllet"), default="hermit")
@@ -577,10 +722,26 @@ def main() -> None:
     parser.add_argument("--quiet", action="store_true", help="Suppress per-case progress lines on stderr.")
     parser.add_argument("--json-output")
     args = parser.parse_args()
-    summary = run_w3_conformance_harness(root=args.root, profile=args.profile, mode=args.mode, data_loader=args.data_loader, device=args.device, approved_only=not args.include_unapproved, el_only=args.el_only, limit=args.limit, case_ids=args.case_ids, type_materialization_only=args.type_materialization_only, confirm_engine_positives=args.confirm_engine_positives, confirm_consistency=args.confirm_consistency, oracle_reasoner=args.oracle_reasoner, owlapi_home=args.owlapi_home, timeout_seconds=args.timeout_seconds, progress=not args.quiet, heartbeat_seconds=args.heartbeat_seconds)
+    reports = {}
+    oracle_cache = {}
+    for profile in (args.profile,) if args.profile else profiles:
+        if not args.quiet:
+            print(f"[W3] Running {profile} with {args.data_loader}", file=sys.stderr, flush=True)
+        summary = run_w3_conformance_harness(oracles=args.oracles, konclude_command=args.konclude_command, root=args.root, profile=profile, _oracle_cache=oracle_cache, mode=args.mode, data_loader=args.data_loader, device=args.device, approved_only=not args.include_unapproved, el_only=args.el_only, limit=args.limit, case_ids=args.case_ids, type_materialization_only=args.type_materialization_only, confirm_engine_positives=args.confirm_engine_positives, confirm_consistency=args.confirm_consistency, oracle_reasoner=args.oracle_reasoner, owlapi_home=args.owlapi_home, timeout_seconds=args.timeout_seconds, progress=not args.quiet, heartbeat_seconds=args.heartbeat_seconds)
+        reports[profile] = _summary_payload(summary)
+    payload = reports[args.profile] if args.profile else {
+        "data_loader": args.data_loader,
+        "profiles": reports,
+    }
+    print(json.dumps(payload, indent=2, default=str))
+    if args.json_output:
+        Path(args.json_output).write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+
+
+def _summary_payload(summary: W3Summary) -> dict:
     expected_assertions = summary.positive_expected_pairs + summary.expected_edge_assertions
     found_assertions = summary.positive_found_pairs + summary.found_edge_assertions
-    payload = {
+    return {
         **summary.__dict__,
         "type_recall": (
             summary.positive_found_pairs / summary.positive_expected_pairs
@@ -609,9 +770,6 @@ def main() -> None:
             ),
         },
     }
-    print(json.dumps(payload, indent=2, default=str))
-    if args.json_output:
-        Path(args.json_output).write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
 
 if __name__ == "__main__":

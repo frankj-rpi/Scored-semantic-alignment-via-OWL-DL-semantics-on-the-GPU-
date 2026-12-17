@@ -1378,6 +1378,11 @@ def compile_native_signed_boolean_expression_rules(
         return result
 
     for src, pairs in outgoing.items():
+        # RDF can attach an intersection list directly to a named class.
+        # Compile its introduction and elimination rules even if the class
+        # never appears in an explicit subclass or equivalence axiom.
+        if named_class(src) is not None and values(src, intersection_id):
+            compile_expr(src)
         for predicate, dst in pairs:
             if predicate not in {subclass_id, equivalent_id}:
                 continue

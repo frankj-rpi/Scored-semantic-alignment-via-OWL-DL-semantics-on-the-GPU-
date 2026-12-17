@@ -56,6 +56,30 @@ Use this for one-off end-to-end comparisons on a specific ontology/data pair. It
 - one target or a small set of targets
 - direct comparison to ELK or Openllet
 
+### W3C named type comparison
+
+From the repository root, run
+
+```powershell
+.\.venv\Scripts\python.exe -m src.w3_conformance_harness `
+  --type-materialization-only --oracles hermit elk konclude `
+  --timeout-seconds 60 --json-output .results/w3-comparison.json
+```
+
+Add `--el-only` to restrict the suite to EL cases. Each backend queries the
+premise for the named individuals and classes in the conclusion. In
+`oracle_summary`, `type_recall` and `engine_type_recall` use the same W3C
+expected pairs on that backend's successful cases. `engine_recall_vs_oracle`
+uses all returned pairs in the individual-by-class cross product, including
+asserted memberships. Empty denominators yield null. Compare the successful
+case sets before ranking backends. Each row's oracle time includes export
+and process startup. The subprocess timeout can be shorter than wall time.
+
+An engine-only pair can reflect incomplete realization, especially for ELK
+outside EL or Konclude. Use `--confirm-engine-positives --oracle-reasoner hermit`
+for a separate entailment check of TensorKG outputs. Comparison alone does
+not change the soundness grade.
+
 ### 3. `src.coverage_harness`
 
 Use this when the question is coverage rather than just speed.
