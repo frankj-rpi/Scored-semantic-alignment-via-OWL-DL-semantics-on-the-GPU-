@@ -3,7 +3,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha1
-from pathlib import Path
+from pathlib import Path 
+from platform import system
 import shutil
 from time import perf_counter
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -150,10 +151,8 @@ def resolve_konclude_command(command: Optional[str] = None) -> Path:
     candidate = (
         Path(configured)
         if configured
-        else Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / "Konclude.exe"
+        else Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / ("Konclude.exe" if system()=="Windows" else "Konclude")
     )
-    if not candidate.is_file():
-        candidate = (Path(__file__).resolve().parents[1] / ".Konclude" / "Binaries" / "Konclude")
     if not candidate.is_file():
         raise FileNotFoundError(
             "Konclude confirmation requires its executable. Expected "
