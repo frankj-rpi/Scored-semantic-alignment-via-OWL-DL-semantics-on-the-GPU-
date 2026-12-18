@@ -1424,8 +1424,8 @@ def main() -> None:
         "--reasoners",
         nargs="*",
         default=["elk", "openllet"],
-        choices=["elk", "openllet", "hermit"],
-        help="Reasoners to time in independent benchmark rows.",
+        choices=["elk", "openllet", "hermit", "none"],
+        help="Reasoners to time in independent benchmark rows. Use 'none' to skip those rows.",
     )
     parser.add_argument(
         "--oracles",
@@ -1477,6 +1477,10 @@ def main() -> None:
     parser.add_argument("--graph-load-cache", choices=["off", "on", "refresh"], default="on")
     parser.add_argument("--graph-load-cache-dir")
     args = parser.parse_args()
+    if "none" in args.reasoners:
+        if any(reasoner != "none" for reasoner in args.reasoners):
+            parser.error("--reasoners none cannot be combined with other reasoners.")
+        args.reasoners = []
 
     profiles = _dedupe_in_order(args.profiles)
     devices = _dedupe_in_order(args.devices)
