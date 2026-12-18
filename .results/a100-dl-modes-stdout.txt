@@ -1,0 +1,55 @@
+[00:00:00] Benchmark session 20261217-092158-160f751cef starting (24 runs total, start index 1).
+[00:00:00] Running one-time ELK preflight...
+[00:00:01] Finished ELK preflight.
+[00:00:01] Loading schema for OWL2DL-1 from cache (.cache/rdflib_graphs/41e807f874bbdfb79d0dbaebc82a2eb0ed433b8aa5520df4f67a0ea172d7179a.pkl)...
+[00:00:01] Finished loading schema for OWL2DL-1.
+[00:00:01] Loading dataset OWL2DL-1 from source files (cache miss -> .cache/rdflib_graphs/f18b94245181d4f41c046364f57fbc721e7b1a224100ff9d418bfa176835c40f.pkl)...
+[00:00:03] Finished loading dataset OWL2DL-1.
+[00:00:43] Completed run 1/24 | OWL2DL-1 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=7.846 s
+[00:01:55] Completed run 2/24 | OWL2DL-1 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=14.317 s
+[00:02:16] Completed run 3/24 | OWL2DL-1 | reasoner | elk | status=OK | avg_total=3.107 s
+[00:02:16] Reusing cached schema graph for OWL2DL-2.
+[00:02:16] Loading dataset OWL2DL-2 from source files (cache miss -> .cache/rdflib_graphs/42e8c259a65766be548eccb3b9ed3805a56dc4670a334c064851dde4328f512c.pkl)...
+[00:02:20] Finished loading dataset OWL2DL-2.
+[00:03:09] Completed run 4/24 | OWL2DL-2 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=9.534 s
+[00:04:32] Completed run 5/24 | OWL2DL-2 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=16.369 s
+[00:04:56] Completed run 6/24 | OWL2DL-2 | reasoner | elk | status=OK | avg_total=3.244 s
+[00:04:56] Reusing cached schema graph for OWL2DL-5.
+[00:04:56] Loading dataset OWL2DL-5 from source files (cache miss -> .cache/rdflib_graphs/f34a5dc0ded9e80c9ad8f71859c6fb9bd6b760ed6ffccb249c5234c615128edb.pkl)...
+[00:05:12] Finished loading dataset OWL2DL-5.
+[00:31:04] Completed run 7/24 | OWL2DL-5 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=309.940 s
+[00:46:58] Completed run 8/24 | OWL2DL-5 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=190.523 s
+[00:47:46] Completed run 9/24 | OWL2DL-5 | reasoner | elk | status=OK | avg_total=6.233 s
+[00:47:46] Reusing cached schema graph for OWL2DL-10.
+[00:47:46] Loading dataset OWL2DL-10 from source files (cache miss -> .cache/rdflib_graphs/2badd4543723e4edb2b3b25340cffa0da25a7d6315766e30c308a3c1c1d204a7.pkl)...
+[00:48:21] Finished loading dataset OWL2DL-10.
+[01:03:28] Completed run 10/24 | OWL2DL-10 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=180.828 s
+[01:13:53] Completed run 11/24 | OWL2DL-10 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=124.700 s
+[00:00:00] Benchmark session 20261217-103739-b986dcce06 starting (24 runs total, start index 13).
+[00:00:00] Running one-time ELK preflight...
+[00:00:00] Finished ELK preflight.
+[00:00:00] Loading schema for OWL2DL-20 from cache (.cache/rdflib_graphs/41e807f874bbdfb79d0dbaebc82a2eb0ed433b8aa5520df4f67a0ea172d7179a.pkl)...
+[00:00:00] Finished loading schema for OWL2DL-20.
+[00:00:00] Loading dataset OWL2DL-20 from source files (cache miss -> .cache/rdflib_graphs/b79af611ba7624e91d5deba03bfb30a3b712c164b1ab24957556f08318d13ccd.pkl)...
+[00:01:07] Finished loading dataset OWL2DL-20.
+[00:18:46] Completed run 13/24 | OWL2DL-20 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=210.947 s
+[00:40:02] Completed run 14/24 | OWL2DL-20 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=254.794 s
+[00:42:49] Completed run 15/24 | OWL2DL-20 | reasoner | elk | status=OK | avg_total=20.533 s
+[00:42:49] Reusing cached schema graph for OWL2DL-50.
+[00:42:49] Loading dataset OWL2DL-50 from source files (cache miss -> .cache/rdflib_graphs/55a847613548689bc275f6416031843eea04719fb5eef61c51ea687be929bc11.pkl)...
+[00:45:49] Finished loading dataset OWL2DL-50.
+[01:10:08] Completed run 16/24 | OWL2DL-50 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=289.067 s
+[01:37:23] Completed run 17/24 | OWL2DL-50 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=325.880 s
+[01:44:24] Completed run 18/24 | OWL2DL-50 | reasoner | elk | status=OK | avg_total=50.399 s
+[01:44:24] Reusing cached schema graph for OWL2DL-100.
+[01:44:24] Loading dataset OWL2DL-100 from source files (cache miss -> .cache/rdflib_graphs/517e7a31f94cdb21da199b15e5864c8cec062aa583ccaac4b3c919ebe386e79c.pkl)...
+[01:51:01] Finished loading dataset OWL2DL-100.
+[02:07:14] Completed run 19/24 | OWL2DL-100 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=188.710 s
+[02:33:08] Completed run 20/24 | OWL2DL-100 | engine | gpu-dl | cuda | filtered_admissibility | status=OK | avg_total=308.630 s
+[02:48:53] Completed run 21/24 | OWL2DL-100 | reasoner | elk | status=OK | avg_total=116.924 s
+[02:48:53] Reusing cached schema graph for OWL2DL-200.
+[02:48:53] Loading dataset OWL2DL-200 from source files (cache miss -> .cache/rdflib_graphs/adb80d605708a75629e65bd3e1e800f205b90d5f63e5381aa88345f4ba9bb390.pkl)...
+[03:02:46] Finished loading dataset OWL2DL-200.
+[03:36:52] Completed run 22/24 | OWL2DL-200 | engine | gpu-dl | cuda | admissibility | status=OK | avg_total=397.172 s
+[03:47:28] Completed run 23/24 | OWL2DL-200 | engine | gpu-dl | cuda | filtered_admissibility | status=TIMEOUT
+[04:18:10] Completed run 24/24 | OWL2DL-200 | reasoner | elk | status=OK | avg_total=222.373 s
